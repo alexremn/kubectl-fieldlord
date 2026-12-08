@@ -21,8 +21,8 @@ representing the project in public spaces.
 ## Reporting
 
 To report a concern, contact the maintainer privately via a
-[GitHub Security Advisory](https://github.com/alexremn/kubectl-fieldlord/security/advisories/new)
-or by opening a confidential channel with [@alexremn](https://github.com/alexremn).
+[GitHub Security Advisory](https://github.com/alexremn/kubectl-fieldlord/security/advisories/new),
+by email to **security@doneright.dev**, or by opening a confidential channel with [@alexremn](https://github.com/alexremn).
 All reports will be reviewed and investigated promptly and fairly.
 
 ## Enforcement

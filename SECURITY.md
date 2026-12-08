@@ -15,6 +15,8 @@ Please report security issues **privately** via a GitHub Security Advisory:
 
 ➡️ https://github.com/alexremn/kubectl-fieldlord/security/advisories/new
 
+or by email to **security@doneright.dev**.
+
 Do **not** open a public issue for a suspected vulnerability.
 
 We aim to acknowledge reports within **7 days** and to provide a remediation
