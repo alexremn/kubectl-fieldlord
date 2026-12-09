@@ -2,7 +2,9 @@ version: 2
 updates:
   - package-ecosystem: gomod
     directory: "/"
+    assignees: [alexremn]
     schedule: { interval: weekly }
   - package-ecosystem: github-actions
     directory: "/"
+    assignees: [alexremn]
     schedule: { interval: weekly }
