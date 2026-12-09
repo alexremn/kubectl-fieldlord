@@ -1,5 +1,10 @@
 # kubectl-fieldlord
 
+[![release](https://img.shields.io/github/v/release/alexremn/kubectl-fieldlord?sort=semver&color=blue)](https://github.com/alexremn/kubectl-fieldlord/releases)
+[![CI](https://github.com/alexremn/kubectl-fieldlord/actions/workflows/ci.yml/badge.svg)](https://github.com/alexremn/kubectl-fieldlord/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/alexremn/kubectl-fieldlord.svg)](https://pkg.go.dev/github.com/alexremn/kubectl-fieldlord)
+[![License](https://img.shields.io/github/license/alexremn/kubectl-fieldlord)](LICENSE)
+
 Make Kubernetes Server-Side Apply field ownership legible.
 
 `kubectl fieldlord` parses `managedFields` on any object and tells you who owns each field, whether ownership has drifted from who you expect to be in charge, and — with `predict` — exactly which fields a `--force-conflicts` apply would clobber before you run it. It plugs into your existing `kubectl` workflow.
