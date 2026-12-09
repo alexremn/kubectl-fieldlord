@@ -9,6 +9,8 @@ Make Kubernetes Server-Side Apply field ownership legible.
 
 `kubectl fieldlord` parses `managedFields` on any object and tells you who owns each field, whether ownership has drifted from who you expect to be in charge, and — with `predict` — exactly which fields a `--force-conflicts` apply would clobber before you run it. It plugs into your existing `kubectl` workflow.
 
+![kubectl fieldlord explain, drift and predict on a Deployment applied by helm and then changed by hand](docs/demo.gif)
+
 ---
 
 ## Safety & Privacy
