@@ -3,19 +3,55 @@ package render
 import (
 	"fmt"
 	"io"
-	"text/tabwriter"
+	"regexp"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/alexremn/kubectl-fieldlord/pkg/ownership"
 )
+
+// table lays rows out the way text/tabwriter did here (two spaces between
+// columns, the last column unpadded), but measures cells without their ANSI
+// colour codes: tabwriter counts those as text, so coloured manager names
+// pushed every later column out of line with the header.
+type table struct{ rows [][]string }
+
+func (t *table) row(cells ...string) { t.rows = append(t.rows, cells) }
+
+var ansiEscape = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+func visibleWidth(s string) int { return utf8.RuneCountInString(ansiEscape.ReplaceAllString(s, "")) }
+
+func (t *table) write(w io.Writer) error {
+	var widths []int
+	for _, r := range t.rows {
+		for i, c := range r[:len(r)-1] {
+			if i == len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[i] = max(widths[i], visibleWidth(c))
+		}
+	}
+	var b strings.Builder
+	for _, r := range t.rows {
+		for i, c := range r {
+			b.WriteString(c)
+			if i < len(r)-1 {
+				b.WriteString(strings.Repeat(" ", widths[i]-visibleWidth(c)+2))
+			}
+		}
+		b.WriteByte('\n')
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
 
 // ExplainTable writes the per-field ownership table. Manager names are colorized
 // when output is a terminal and color is not disabled.
 func ExplainTable(w io.Writer, m ownership.Model, noColor bool) error {
 	on := useColor(noColor, isTerminal(w))
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "FIELD\tMANAGER\tOPERATION\tAPIVERSION\tSUBRESOURCE\tTIME\tMULTI"); err != nil {
-		return err
-	}
+	tb := &table{}
+	tb.row("FIELD", "MANAGER", "OPERATION", "APIVERSION", "SUBRESOURCE", "TIME", "MULTI")
 	for _, p := range m.Paths {
 		multi := ""
 		if p.MultiOwner {
@@ -26,13 +62,10 @@ func ExplainTable(w io.Writer, m ownership.Model, noColor bool) error {
 			if i > 0 {
 				field = "" // collapse repeated path for readability
 			}
-			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				field, colorizeManager(o.Manager, on), o.Operation, o.APIVersion, o.Subresource, o.Time, multi); err != nil {
-				return err
-			}
+			tb.row(field, colorizeManager(o.Manager, on), string(o.Operation), o.APIVersion, o.Subresource, o.Time, multi)
 		}
 	}
-	return tw.Flush()
+	return tb.write(w)
 }
 
 // DriftRow is the rendering shape for a drift finding (mirrors drift.Finding,
@@ -48,21 +81,16 @@ type DriftRow struct {
 // DriftTable writes drift findings as an aligned table.
 func DriftTable(w io.Writer, findings []DriftRow, noColor bool) error {
 	on := useColor(noColor, isTerminal(w))
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "FIELD\tEXPECTED\tACTUAL-MANAGER\tOPERATION\tCHANGE\tATTRIBUTED"); err != nil {
-		return err
-	}
+	tb := &table{}
+	tb.row("FIELD", "EXPECTED", "ACTUAL-MANAGER", "OPERATION", "CHANGE", "ATTRIBUTED")
 	for _, f := range findings {
 		mgr, op := "", ""
 		if f.ActualOwner != nil {
 			mgr, op = colorizeManager(f.ActualOwner.Manager, on), string(f.ActualOwner.Operation)
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%t\n",
-			f.Path, colorizeManager(f.ExpectedManager, on), mgr, op, f.Change, f.Attributed); err != nil {
-			return err
-		}
+		tb.row(f.Path, colorizeManager(f.ExpectedManager, on), mgr, op, f.Change, fmt.Sprint(f.Attributed))
 	}
-	return tw.Flush()
+	return tb.write(w)
 }
 
 // PredictRow is one predicted clobber for table rendering.
@@ -76,14 +104,10 @@ type PredictRow struct {
 // overwrite and which manager+operation currently owns each.
 func PredictTable(w io.Writer, rows []PredictRow, noColor bool) error {
 	on := useColor(noColor, isTerminal(w))
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "FIELD\tCLOBBERS-MANAGER\tOPERATION"); err != nil {
-		return err
-	}
+	tb := &table{}
+	tb.row("FIELD", "CLOBBERS-MANAGER", "OPERATION")
 	for _, r := range rows {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\n", r.Field, colorizeManager(r.Manager, on), r.Operation); err != nil {
-			return err
-		}
+		tb.row(r.Field, colorizeManager(r.Manager, on), r.Operation)
 	}
-	return tw.Flush()
+	return tb.write(w)
 }

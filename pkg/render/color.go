@@ -20,7 +20,7 @@ func useColor(noColor, isTTY bool) bool {
 }
 
 // isTerminal reports whether w is a terminal file descriptor.
-func isTerminal(w io.Writer) bool {
+var isTerminal = func(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	return ok && term.IsTerminal(int(f.Fd()))
 }
