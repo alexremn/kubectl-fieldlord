@@ -8,7 +8,7 @@ require (
 	golang.org/x/term v0.48.0
 	k8s.io/api v0.37.3
 	k8s.io/apiextensions-apiserver v0.37.3
-	k8s.io/apimachinery v0.37.3
+	k8s.io/apimachinery v0.37.4
 	k8s.io/cli-runtime v0.37.3
 	k8s.io/client-go v0.37.3
 	k8s.io/utils v0.0.0-20260626114624-be93311217bd
@@ -63,7 +63,7 @@ require (
 	github.com/xlab/treeprint v1.2.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.4 // indirect
-	golang.org/x/net v0.61.0 // indirect
+	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
