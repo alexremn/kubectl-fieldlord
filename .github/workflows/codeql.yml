@@ -1,15 +1,19 @@
 name: codeql
+# Pull requests, plus a weekly scan of main so new queries reach merged code.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   schedule:
     - cron: '27 4 * * 1'
 permissions:
   contents: read
   security-events: write
   actions: read
+# A new push to a pull request cancels the run it replaces.
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   analyze:
     runs-on: ubuntu-latest
