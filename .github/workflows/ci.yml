@@ -3,6 +3,10 @@ on:
   pull_request:
   workflow_call:     # reusable: release.yml calls this so a release gates on tests
   workflow_dispatch: # manual trigger from the Actions tab
+# A new push to a pull request cancels the run it replaces; a release gate always finishes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build-test:
     runs-on: ubuntu-latest

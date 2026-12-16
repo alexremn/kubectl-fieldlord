@@ -2,9 +2,15 @@ version: 2
 updates:
   - package-ecosystem: gomod
     directory: "/"
+    groups:
+      minor-patch:
+        update-types: [minor, patch]
     assignees: [alexremn]
     schedule: { interval: weekly }
   - package-ecosystem: github-actions
     directory: "/"
+    groups:
+      minor-patch:
+        update-types: [minor, patch]
     assignees: [alexremn]
     schedule: { interval: weekly }
