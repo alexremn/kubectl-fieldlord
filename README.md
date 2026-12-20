@@ -41,7 +41,7 @@ Installs the `kubectl-fieldlord` binary on your `PATH`, so `kubectl fieldlord` w
 
 ### From source
 
-Requires Go 1.26 or later (the pinned `k8s.io` v0.36 libraries require it).
+Requires Go 1.26 or later (the pinned `k8s.io` v0.37 libraries require it).
 
 ```bash
 go install github.com/alexremn/kubectl-fieldlord/cmd/kubectl-fieldlord@latest

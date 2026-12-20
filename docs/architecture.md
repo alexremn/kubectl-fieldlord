@@ -9,13 +9,13 @@ each layer can be understood and unit-tested in isolation.
 ```
 cmd/kubectl-fieldlord/      # package main: entrypoint + exit-code mapping (run())
 internal/buildinfo/         # ldflag-injected Version/Commit/Date
-pkg/cmd/                    # cobra wiring: root, global flags, explain, drift, version
+pkg/cmd/                    # cobra wiring: root, global flags, explain, drift, predict, version
   root.go                   #   NewRootCmd: ConfigFlags + globalOptions as persistent flags
-  options.go                #   cmdOptions (incl. injectable resolveFunc), validateOutput
+  options.go                #   cmdOptions (incl. injectable resolve/predict/diff funcs), validateOutput
   probe.go                  #   capability-probe helper (warn, never block)
-  explain.go / drift.go     #   command construction + orchestration
+  explain.go / drift.go / predict.go  # command construction + orchestration
   exit.go                   #   ExitError{Code, Err}
-pkg/kube/                   # thin client layer: Resolve (resource.Builder), DetectTier
+pkg/kube/                   # thin client layer: Resolve (resource.Builder), DetectTier, DynamicClient
 pkg/ownership/              # FieldsV1 decode (structured-merge-diff) + ownership model
   model.go                  #   Owner, OwnedPath, Model
   decode.go                 #   decodeEntry: one managedFields entry -> leaf paths
@@ -26,6 +26,7 @@ pkg/drift/                  # drift detection: native mode + manifest mode
   manifest.go               #   manifest-attributed diff: typed.Compare, attribution,
   #                         #     conflict/self-change/addition/degraded classification,
   #                         #     server-defaulting suppression (scrub + Removed intersection)
+pkg/predict/                # Probe: non-forced SSA dry-run -> conflict set from the 409
 pkg/render/                 # table / json / yaml renderers + color gating
 test/integration/           # envtest end-to-end (build tag: integration)
 ```
@@ -34,7 +35,7 @@ test/integration/           # envtest end-to-end (build tag: integration)
 
 ```
 cmd/kubectl-fieldlord  ->  pkg/cmd
-pkg/cmd                ->  pkg/kube, pkg/ownership, pkg/drift, pkg/render
+pkg/cmd                ->  pkg/kube, pkg/ownership, pkg/drift, pkg/predict, pkg/render
 pkg/drift              ->  pkg/ownership
 pkg/render             ->  pkg/ownership
 ```
@@ -58,11 +59,11 @@ integration test.
 ```jsonc
 {
   "schemaVersion": "v1",
-  "command": "explain" | "drift",
+  "command": "explain" | "drift" | "predict",
   "resource": { "group": "", "version": "", "kind": "", "namespace": "", "name": "" },
   "serverVersion": "v1.34.2",     // omitted when --skip-version-check
   "supportTier": "full",          // full | best-effort | unsupported | unknown
-  "findings": [ /* []OwnedPath for explain, []drift.Finding for drift */ ],
+  "findings": [ /* []OwnedPath for explain, []drift.Finding for drift, []predictFinding for predict */ ],
   "warnings": [ "string", ... ]
 }
 ```
