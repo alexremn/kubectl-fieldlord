@@ -12,7 +12,6 @@ import (
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 	"sigs.k8s.io/structured-merge-diff/v6/typed"
-	"sigs.k8s.io/yaml"
 
 	"github.com/alexremn/kubectl-fieldlord/pkg/drift"
 	"github.com/alexremn/kubectl-fieldlord/pkg/kube"
@@ -67,25 +66,45 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 
 func runDrift(o *cmdOptions, expectManager string, streams genericiooptions.IOStreams) error {
 	server, tier := probe(o, streams)
-	infos, err := o.resolve(o.configFlags, o.namespace, o.args)
-	if err != nil {
-		return err
+	infos, resolveErr := o.resolve(o.configFlags, o.namespace, o.args)
+	if resolveErr != nil && len(infos) == 0 {
+		return resolveErr
 	}
+	// Check every object even when one fails; report all errors at the end.
+	errs := []error{resolveErr}
+	envs := []render.Envelope{}
 	anyFindings := false
 	for _, info := range infos {
 		u, ok := info.Object.(*unstructured.Unstructured)
 		if !ok {
-			return fmt.Errorf("unexpected object type %T for %s", info.Object, info.Name)
+			errs = append(errs, fmt.Errorf("unexpected object type %T for %s", info.Object, info.Name))
+			continue
 		}
-		rerr := renderDrift(streams.Out, o.g.output, o.g.noColor, u, expectManager, server, tier)
-		if rerr != nil {
-			var ee *ExitError
-			if errors.As(rerr, &ee) && ee.Code == 2 {
-				anyFindings = true
-				continue
+		model := ownership.Build(u.GetManagedFields())
+		findings, err := drift.Native(model, expectManager)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s/%s: %w", u.GetKind(), u.GetName(), err))
+			continue
+		}
+		// Unattributed findings are shown but do not by themselves gate.
+		anyFindings = anyFindings || attributedCount(findings) > 0
+		if o.g.output == "table" {
+			if err := renderDriftTable(streams.Out, o.g.noColor, u, findings, model.Warnings, expectManager); err != nil {
+				return err
 			}
-			return rerr // real error (e.g. cannot infer primary) -> exit 1
+			continue
 		}
+		envs = append(envs, driftEnvelope(u, findings, model.Warnings, server, tier))
+	}
+	failed := errors.Join(errs...)
+	// With nothing checked, print nothing: a bare [] would read as an all-clear.
+	if o.g.output != "table" && (len(envs) > 0 || failed == nil) {
+		if err := renderEnvelopes(streams.Out, o.g.output, envs, len(infos) != 1 || resolveErr != nil); err != nil {
+			return err
+		}
+	}
+	if failed != nil {
+		return failed
 	}
 	if anyFindings {
 		return &ExitError{Code: 2}
@@ -93,31 +112,13 @@ func runDrift(o *cmdOptions, expectManager string, streams genericiooptions.IOSt
 	return nil
 }
 
-// renderDrift renders one object and returns &ExitError{Code:2} when ATTRIBUTED
-// drift exists. Unattributed findings are shown but do not by themselves gate.
-func renderDrift(w io.Writer, output string, noColor bool, u *unstructured.Unstructured, expectManager, server, tier string) error {
-	model := ownership.Build(u.GetManagedFields())
-	findings, err := drift.Native(model, expectManager)
-	if err != nil {
-		return err // e.g. cannot infer primary -> exit 1
-	}
-	switch output {
-	case "json", "yaml":
-		env := driftEnvelope(u, findings, model.Warnings, server, tier)
-		if output == "json" {
-			err = render.JSON(w, env)
-		} else {
-			err = render.YAML(w, env)
-		}
-	default:
-		fmt.Fprintf(w, "# %s/%s drift vs %s\n", u.GetKind(), u.GetName(), driftBaseline(expectManager))
-		err = render.DriftTable(w, toRows(findings), noColor)
-	}
-	if err != nil {
+func renderDriftTable(w io.Writer, noColor bool, u *unstructured.Unstructured, findings []drift.Finding, warnings []string, expectManager string) error {
+	fmt.Fprintf(w, "# %s/%s drift vs %s\n", u.GetKind(), u.GetName(), driftBaseline(expectManager))
+	if err := render.DriftTable(w, toRows(findings), noColor); err != nil {
 		return err
 	}
-	if attributedCount(findings) > 0 {
-		return &ExitError{Code: 2}
+	for _, warn := range warnings {
+		fmt.Fprintf(w, "warning: %s\n", warn)
 	}
 	return nil
 }
@@ -164,14 +165,14 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 		return fmt.Errorf("unexpected object type %T for %s", infos[0].Object, infos[0].Name)
 	}
 
-	var m map[string]any
-	if uerr := yaml.Unmarshal(data, &m); uerr != nil {
-		return fmt.Errorf("decoding desired manifest: %w", uerr)
-	}
-	if m == nil {
-		return fmt.Errorf("desired manifest is empty")
+	_, m, err := singleDocument(data)
+	if err != nil {
+		return err
 	}
 	desired := &unstructured.Unstructured{Object: m}
+	if err := checkSameObject(desired, live); err != nil {
+		return err
+	}
 	if desired.GetAPIVersion() == "" {
 		desired.SetAPIVersion(live.GetAPIVersion())
 	}
@@ -190,7 +191,15 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 	added, modified, removed := drift.CollectChanged(cmp)
 	findings := drift.Manifest(added, modified, removed, model, expectManager, schemaUsed)
 
-	var warnings []string
+	warnings := append([]string{}, model.Warnings...)
+	// Removed fields are only reported when the expected manager owns them;
+	// say so when that filter hides every removal.
+	switch {
+	case expectManager == "":
+		warnings = append(warnings, "removed fields are not reported without --expect-manager (they cannot be told apart from server defaults)")
+	case managerOwned.Empty():
+		warnings = append(warnings, fmt.Sprintf("%q owns no fields on %s/%s; removed fields are not reported", expectManager, live.GetKind(), live.GetName()))
+	}
 	if !schemaUsed {
 		warnings = append(warnings, fmt.Sprintf("no usable OpenAPI schema for %s; list-element drift reported at containing-list granularity and left unattributed", live.GetKind()))
 	}
@@ -252,6 +261,9 @@ func driftEnvelope(u *unstructured.Unstructured, findings []drift.Finding, warni
 	gvk := u.GroupVersionKind()
 	if warnings == nil {
 		warnings = []string{}
+	}
+	if findings == nil {
+		findings = []drift.Finding{} // public envelope: [] not null
 	}
 	return render.Envelope{
 		SchemaVersion: render.SchemaVersion,

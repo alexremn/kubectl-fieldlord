@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -20,23 +19,18 @@ func driftMF() []metav1.ManagedFieldsEntry {
 	}
 }
 
-func TestRenderDrift_ExitsTwoOnAttributedDrift(t *testing.T) {
-	u := deploy("api", driftMF())
-	var out bytes.Buffer
-	err := renderDrift(&out, "table", true, u, "helm", "v1.34.2", "full")
-	var ee *ExitError
-	if !errors.As(err, &ee) || ee.Code != 2 {
+func TestRunDrift_ExitsTwoOnAttributedDrift(t *testing.T) {
+	streams, _, _, _ := genericiooptions.NewTestIOStreams()
+	o := &cmdOptions{g: &globalOptions{output: "table", noColor: true, skipVersionCheck: true}, resolve: fakeResolve(deploy("api", driftMF()))}
+	if err := runDrift(o, "helm", streams); !isFindingsExit(err) {
 		t.Fatalf("expected ExitError code 2, got %v", err)
 	}
 }
 
-func TestRenderDrift_NoFindings_NoError(t *testing.T) {
-	u := deploy("api", []metav1.ManagedFieldsEntry{
-		{Manager: "helm", Operation: metav1.ManagedFieldsOperationApply, APIVersion: "apps/v1",
-			FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:replicas":{}}}`)}},
-	})
-	var out bytes.Buffer
-	if err := renderDrift(&out, "table", true, u, "helm", "v1.34.2", "full"); err != nil {
+func TestRunDrift_NoFindings_NoError(t *testing.T) {
+	streams, _, _, _ := genericiooptions.NewTestIOStreams()
+	o := &cmdOptions{g: &globalOptions{output: "table", noColor: true, skipVersionCheck: true}, resolve: fakeResolve(deploy("api", helmAppliesReplicas()))}
+	if err := runDrift(o, "helm", streams); err != nil {
 		t.Fatalf("expected no error when no drift, got %v", err)
 	}
 }

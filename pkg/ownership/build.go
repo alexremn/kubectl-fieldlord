@@ -12,6 +12,9 @@ import (
 // claims it. Output is deterministically sorted.
 func Build(entries []metav1.ManagedFieldsEntry) Model {
 	var m Model
+	if len(entries) == 0 {
+		m.Warnings = append(m.Warnings, "object has no managedFields (stripped, or written before Kubernetes 1.18); ownership is unknown")
+	}
 	byPath := map[string][]Owner{}
 
 	for _, e := range entries {

@@ -84,24 +84,37 @@ func runPredict(o *cmdOptions, data []byte, manager string, streams genericioopt
 		return fmt.Errorf("unexpected object type %T for %s", info.Object, info.Name)
 	}
 
-	mf := u.GetManagedFields()
-	if !hasApplyManager(mf, manager) {
-		fmt.Fprintf(streams.ErrOut, "warning: %q is not an existing Apply manager on %s/%s; the prediction may be meaningless\n",
-			manager, u.GetKind(), u.GetName())
+	doc, m, err := singleDocument(data)
+	if err != nil {
+		return err
+	}
+	if err := checkSameObject(&unstructured.Unstructured{Object: m}, u); err != nil {
+		return err
 	}
 
-	conflicts, perr := o.predict(context.TODO(), info, data, manager)
+	warnings := []string{} // printed as they happen and repeated in the envelope
+	warn := func(s string) {
+		warnings = append(warnings, s)
+		fmt.Fprintf(streams.ErrOut, "warning: %s\n", s)
+	}
+	mf := u.GetManagedFields()
+	if !hasApplyManager(mf, manager) {
+		warn(fmt.Sprintf("%q is not an existing Apply manager on %s/%s; the prediction may be meaningless",
+			manager, u.GetKind(), u.GetName()))
+	}
+
+	conflicts, perr := o.predict(context.TODO(), info, doc, manager)
 	if perr != nil {
 		return fmt.Errorf("could not predict for %s/%s: %w", u.GetKind(), u.GetName(), perr)
 	}
 
 	lowConf := minor == knownBuggyConflictMinor
 	if lowConf && len(conflicts) > 0 {
-		fmt.Fprintln(streams.ErrOut, "warning: server ~1.27 may report an inaccurate conflict set (kubernetes #119141)")
+		warn("server ~1.27 may report an inaccurate conflict set (kubernetes #119141)")
 	}
 	findings := enrichConflicts(conflicts, ownership.Build(mf), lowConf)
 
-	if rerr := renderPredict(streams.Out, o.g.output, o.g.noColor, u, findings, server, tier); rerr != nil {
+	if rerr := renderPredict(streams.Out, o.g.output, o.g.noColor, u, findings, warnings, server, tier); rerr != nil {
 		return rerr
 	}
 	if len(findings) > 0 {
@@ -128,7 +141,7 @@ func predictTier(o *cmdOptions, streams genericiooptions.IOStreams) (server, tie
 	return t.GitVersion, t.Name, t.Minor, true
 }
 
-func renderPredict(w io.Writer, output string, noColor bool, u *unstructured.Unstructured, findings []predictFinding, server, tier string) error {
+func renderPredict(w io.Writer, output string, noColor bool, u *unstructured.Unstructured, findings []predictFinding, warnings []string, server, tier string) error {
 	switch output {
 	case "json", "yaml":
 		env := render.Envelope{
@@ -138,7 +151,7 @@ func renderPredict(w io.Writer, output string, noColor bool, u *unstructured.Uns
 			ServerVersion: server,
 			SupportTier:   tier,
 			Findings:      findings,
-			Warnings:      []string{},
+			Warnings:      warnings,
 		}
 		if output == "json" {
 			return render.JSON(w, env)

@@ -30,7 +30,6 @@ Make Kubernetes Server-Side Apply field ownership legible.
 kubectl krew install fieldlord
 kubectl fieldlord --version
 ```
-_(available once the krew-index PR is accepted — see [docs/krew-submission.md](docs/krew-submission.md))._
 
 ### Homebrew
 
@@ -122,7 +121,7 @@ kubectl fieldlord explain deploy/api -o json
 }
 ```
 
-When querying multiple resources with `-o json`, the output is a top-level JSON array of envelopes.
+When querying multiple resources with `-o json` or `-o yaml`, the output is a top-level array of envelopes (`[]` when nothing matches). If some of the requested objects cannot be fetched or checked, the others are still shown (as an array) and the command exits `1`; if none could be checked, nothing is printed.
 
 ### `drift` — attribute ownership drift
 
@@ -132,7 +131,7 @@ Flag fields owned by a manager other than the expected one.
 kubectl fieldlord drift <resource>... [--expect-manager <name>]
 ```
 
-Without `--expect-manager`, `drift` infers the primary applier: the `Apply`-operation manager that owns the most leaf fields (tie-break: most leaves → most-recent time → alphabetical name). Subresource fields (e.g. `status`, `scale`) are excluded from comparison against the main applier.
+Without `--expect-manager`, `drift` infers the primary applier: the `Apply`-operation manager that owns the most leaf fields (tie-break: most leaves → most-recent time → alphabetical name). Subresource fields (e.g. `status`, `scale`) are excluded from comparison against the main applier, so `drift` does not yet report `.spec.replicas` written by an HorizontalPodAutoscaler or `kubectl scale` through the `scale` subresource (planned for v0.3.0). An object with no `managedFields` is an error (exit `1`), not a clean result.
 
 **Example — inferred primary:**
 
@@ -164,7 +163,9 @@ kubectl fieldlord drift <resource> -f <manifest> [--expect-manager <name>] [--in
 ```
 
 `-f` accepts a file path or `-` for stdin. Exactly one resource may be
-specified. The diff is computed entirely offline after the initial GET — no
+specified. The manifest must hold exactly one object (empty and comment-only
+YAML documents are skipped), and that object must be the resource: a different
+kind, name or namespace is an error. The diff is computed entirely offline after the initial GET — no
 dry-run is issued.
 
 **Example:**
@@ -177,14 +178,14 @@ Default table output:
 
 ```
 FIELD                                                  EXPECTED   ACTUAL-MANAGER  OPERATION  CHANGE    ATTRIBUTED
-.spec.replicas                                         helm       keda-operator   Update     modified  true
+.spec.replicas                                         helm       kubectl-edit    Update     modified  true
 .spec.template.spec.containers[name="app"].image       helm       helm            Apply      modified  true
 .spec.template.spec.containers[name="app"].resources   helm                                  added     false
 ```
 
 The table's `ATTRIBUTED` column is a bool; the per-field **conflict** flag (which
 gates exit 2) is exposed in `-o json` (below). Here `.spec.replicas` is a conflict
-(owned by `keda-operator`, not `helm`), the image is a self-change (owned by `helm`),
+(someone ran `kubectl edit`, so it is owned by `kubectl-edit`, not `helm`), the image is a self-change (owned by `helm`),
 and `.spec…resources` is an unattributed addition.
 
 **JSON output:**
@@ -210,9 +211,9 @@ kubectl fieldlord drift deploy/api -f desired.yaml --expect-manager helm -o json
       "expectedManager": "helm",
       "attributed": true,
       "actualOwner": {
-        "manager": "keda-operator",
+        "manager": "kubectl-edit",
         "operation": "Update",
-        "apiVersion": "autoscaling/v2"
+        "apiVersion": "apps/v1"
       },
       "change": "modified",
       "conflict": true
@@ -247,12 +248,18 @@ native drift output and only present in manifest mode.
 | Code | Meaning |
 |------|---------|
 | `0`  | No conflicts. Self-changes, additions, and degraded findings do not gate exit 2. |
-| `1`  | Decode error, not-exactly-one-resource, or other runtime error. |
+| `1`  | Decode error, not-exactly-one-resource, a manifest with several objects or for another object, or other runtime error. |
 | `2`  | At least one **conflict** (a Modified or Removed field owned by a manager other than `--expect-manager`). Only emitted when `--expect-manager` is named. |
 
 **Empty `--expect-manager` is informational.** Without a named baseline, every
 finding is classified as self-change, addition, or degraded — exit `2` is never
 produced. Manifest mode does not infer a primary applier.
+
+**Removed fields need `--expect-manager`.** A field missing from the manifest
+cannot be told apart from one the apiserver defaulted, so a removal is reported
+only when `--expect-manager` owns that field. Without `--expect-manager`, or when
+that manager owns no fields on the object, `drift -f` warns that removals were
+not checked.
 
 **`--include-status`** opts the `status` subresource into the diff. By default
 status fields are excluded from both sides before diffing.
@@ -305,7 +312,7 @@ Show which fields a `--force-conflicts` apply would clobber and who currently ow
 kubectl fieldlord predict <resource> -f <manifest> --as-manager <name>
 ```
 
-Both `-f` (file path or `-` for stdin) and `--as-manager` are required. Exactly one resource may be specified per invocation.
+Both `-f` (file path or `-` for stdin) and `--as-manager` are required. Exactly one resource may be specified per invocation, and the manifest must hold exactly one object describing it (the same rules as `drift -f`).
 
 `predict` issues a Server-Side Apply dry-run (`DryRun:["All"]`, `Force:false`) against the live object. The conflict set returned — the fields a `--force-conflicts` would overwrite — is the output. No change is persisted. See the [Safety & Privacy](#safety--privacy) section for webhook considerations.
 
@@ -352,7 +359,8 @@ kubectl fieldlord predict deploy/api -f desired.yaml --as-manager argocd-control
         "apiVersion": "apps/v1"
       }
     }
-  ]
+  ],
+  "warnings": []
 }
 ```
 
@@ -363,6 +371,8 @@ kubectl fieldlord predict deploy/api -f desired.yaml --as-manager argocd-control
 
 - If `--as-manager` owns no Apply-operation fields on the live object, `predict`
   prints a warning (the result may still be useful).
+- Warnings go to stderr and are also listed in the `warnings` array of
+  `-o json|yaml` output.
 
 **Exit codes for `predict`:**
 

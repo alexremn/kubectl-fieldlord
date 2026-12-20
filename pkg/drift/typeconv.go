@@ -99,15 +99,23 @@ func CollectChanged(cmp *typed.Comparison) (added, modified, removed []string) {
 	return emit(cmp.Added), emit(cmp.Modified), emit(cmp.Removed)
 }
 
+const lastAppliedAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
+
 // Scrub removes server-managed churn before diffing. The scrub list MUST contain
 // ONLY server-managed fields (managerOwned is built from pre-scrub managedFields).
 func Scrub(obj *unstructured.Unstructured, includeStatus bool) *unstructured.Unstructured {
 	c := obj.DeepCopy()
+	// An annotations map left empty would diff as a removed .metadata.annotations.
+	if ann := c.GetAnnotations(); len(ann) == 1 {
+		if _, ok := ann[lastAppliedAnnotation]; ok {
+			unstructured.RemoveNestedField(c.Object, "metadata", "annotations")
+		}
+	}
 	for _, p := range [][]string{
 		{"metadata", "managedFields"}, {"metadata", "creationTimestamp"},
 		{"metadata", "resourceVersion"}, {"metadata", "uid"},
 		{"metadata", "generation"}, {"metadata", "selfLink"},
-		{"metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration"},
+		{"metadata", "annotations", lastAppliedAnnotation},
 	} {
 		unstructured.RemoveNestedField(c.Object, p...)
 	}

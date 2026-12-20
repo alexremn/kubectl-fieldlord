@@ -42,7 +42,7 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: replicas-fight
-  minReplicas: 1
+  minReplicas: 3 # above replicas: 2, so the HPA scales even without metrics-server
   maxReplicas: 5
   metrics:
     - type: Resource

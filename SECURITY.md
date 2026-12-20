@@ -4,7 +4,6 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.2.x   | ✅ |
 | 0.1.x   | ✅ |
 
 kubectl-fieldlord is pre-1.0; only the latest released minor receives fixes.
@@ -24,14 +23,14 @@ plan or fix timeline shortly after triage.
 
 ## Scope
 
-### `explain` and `drift` (v0.1+) — read-only
+### `explain` and `drift` — read-only
 
 `explain` and `drift` issue only `GET`/`LIST` requests against the apiserver
 named in your kubeconfig. They run no background services, open no listening
 ports, and make no network calls other than to that apiserver. They collect no
 telemetry.
 
-### `predict` (v0.2+) — non-persisting SSA dry-run
+### `predict` — non-persisting SSA dry-run
 
 `predict` issues a **Server-Side Apply dry-run** (`DryRun:["All"]`,
 `Force:false`). The request does **not** persist any change to the cluster.

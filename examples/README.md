@@ -34,8 +34,10 @@ kubectl apply --server-side \
 kubectl get hpa replicas-fight --watch
 ```
 
-Once the HPA reports `TARGETS` and has adjusted `REPLICAS`, the HPA controller
-has written `spec.replicas` using its own field manager.
+The manifest sets `replicas: 2` and `minReplicas: 3`, so the HPA raises the
+Deployment to 3 replicas on its first reconcile, even on a cluster without
+metrics-server. Once `REPLICAS` shows 3, the HPA controller has written
+`spec.replicas` through the Deployment's `scale` subresource.
 
 **3. Inspect field ownership with kubectl-fieldlord**
 
@@ -45,22 +47,28 @@ Show every field and its owner:
 kubectl fieldlord explain deploy/replicas-fight
 ```
 
-Check whether the `demo` manager still owns `spec.replicas`, or whether the HPA
-controller has taken it over:
+Ask what `demo`'s next apply would take back from the HPA. `predict` takes a
+manifest with exactly one object, so save the Deployment document from
+`examples/hpa-replicas-fight.yaml` (without the HPA) as `deployment.yaml`, then
+run:
 
 ```bash
-kubectl fieldlord drift deploy/replicas-fight --expect-manager demo
+kubectl fieldlord predict deploy/replicas-fight -f deployment.yaml --as-manager demo
 ```
 
-If `spec.replicas` is listed as a drift — owned by a manager other than `demo` —
-you have reproduced the fight.
+If `.spec.replicas` is listed (exit code 2), you have reproduced the fight.
 
 ### What to look for
 
-- `kubectl fieldlord explain` will show `spec.replicas` owned by
-  `horizontal-pod-autoscaler` (the HPA controller's field manager name).
-- `kubectl fieldlord drift --expect-manager demo` will flag `spec.replicas`
-  because the `demo` manager no longer owns it.
+- `kubectl fieldlord explain` shows `.spec.replicas` owned by
+  `kube-controller-manager` (operation `Update`, subresource `scale`): the HPA
+  controller runs inside kube-controller-manager and scales through the `scale`
+  subresource.
+- `kubectl fieldlord predict` lists `.spec.replicas` with that owner: `demo`'s
+  next apply would conflict on it.
+- `kubectl fieldlord drift --expect-manager demo` does not flag `.spec.replicas`
+  yet, because fields owned only through a subresource are not compared with the
+  main applier. That is planned for v0.3.0.
 
 ### Cleanup
 

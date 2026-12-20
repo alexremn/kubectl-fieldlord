@@ -86,3 +86,9 @@ func TestIsAtomicPath(t *testing.T) {
 		}
 	}
 }
+
+func TestBuild_NoManagedFieldsWarns(t *testing.T) {
+	if m := Build(nil); len(m.Warnings) == 0 {
+		t.Error("an object without managedFields must carry a warning, not an empty all-clear")
+	}
+}

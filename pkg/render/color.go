@@ -27,7 +27,7 @@ var isTerminal = func(w io.Writer) bool {
 
 // managerPalette is a small ANSI 256-color set; managers map into it by hash so
 // the same manager is consistently colored within a run.
-var managerPalette = []int{36, 33, 32, 35, 34, 31, 96, 93}
+var managerPalette = [...]int{36, 33, 32, 35, 34, 31, 96, 93}
 
 func colorizeManager(name string, on bool) string {
 	if !on || name == "" {
@@ -38,7 +38,7 @@ func colorizeManager(name string, on bool) string {
 		h ^= uint32(name[i])
 		h *= 16777619
 	}
-	code := managerPalette[int(h)%len(managerPalette)]
+	code := managerPalette[h%uint32(len(managerPalette))] // unsigned: int(h) can be negative on 32-bit
 	return "\x1b[" + itoa(code) + "m" + name + "\x1b[0m"
 }
 

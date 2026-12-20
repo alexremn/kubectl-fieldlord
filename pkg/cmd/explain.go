@@ -46,11 +46,11 @@ func newExplainCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 
 func runExplain(o *cmdOptions, streams genericiooptions.IOStreams) error {
 	server, tier := probe(o, streams)
-	infos, err := o.resolve(o.configFlags, o.namespace, o.args)
-	if err != nil {
-		return err
+	infos, resolveErr := o.resolve(o.configFlags, o.namespace, o.args)
+	if resolveErr != nil && len(infos) == 0 {
+		return resolveErr
 	}
-	var envs []render.Envelope
+	envs := []render.Envelope{}
 	for _, info := range infos {
 		u, ok := info.Object.(*unstructured.Unstructured)
 		if !ok {
@@ -66,15 +66,18 @@ func runExplain(o *cmdOptions, streams genericiooptions.IOStreams) error {
 		envs = append(envs, explainEnvelope(u, model, server, tier))
 	}
 	if o.g.output != "table" {
-		return renderEnvelopes(streams.Out, o.g.output, envs)
+		if err := renderEnvelopes(streams.Out, o.g.output, envs, len(infos) != 1 || resolveErr != nil); err != nil {
+			return err
+		}
 	}
-	return nil
+	return resolveErr // objects that were found are shown; the missing ones still fail
 }
 
-// renderEnvelopes writes one object when len==1, else a top-level array.
-func renderEnvelopes(w io.Writer, output string, envs []render.Envelope) error {
+// renderEnvelopes writes a top-level array, or the bare object when exactly one
+// object was asked for and found (asArray false).
+func renderEnvelopes(w io.Writer, output string, envs []render.Envelope, asArray bool) error {
 	var v any = envs
-	if len(envs) == 1 {
+	if !asArray && len(envs) == 1 {
 		v = envs[0]
 	}
 	if output == "json" {

@@ -71,7 +71,7 @@ func TestRenderEnvelopes_SingleIsObject_MultiIsArray(t *testing.T) {
 	e2 := explainEnvelope(deploy("b", nil), ownership.Model{}, "v1.34.2", "full")
 
 	var single bytes.Buffer
-	if err := renderEnvelopes(&single, "json", []render.Envelope{e1}); err != nil {
+	if err := renderEnvelopes(&single, "json", []render.Envelope{e1}, false); err != nil {
 		t.Fatal(err)
 	}
 	var obj render.Envelope
@@ -80,7 +80,7 @@ func TestRenderEnvelopes_SingleIsObject_MultiIsArray(t *testing.T) {
 	}
 
 	var multi bytes.Buffer
-	if err := renderEnvelopes(&multi, "json", []render.Envelope{e1, e2}); err != nil {
+	if err := renderEnvelopes(&multi, "json", []render.Envelope{e1, e2}, true); err != nil {
 		t.Fatal(err)
 	}
 	var arr []render.Envelope

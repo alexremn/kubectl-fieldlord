@@ -25,8 +25,19 @@ func probe(o *cmdOptions, streams genericiooptions.IOStreams) (server, tier stri
 		fmt.Fprintln(streams.ErrOut, "warning: could not determine server version; proceeding")
 		return "", "unknown"
 	}
-	if t.Name == "unsupported" {
-		fmt.Fprintf(streams.ErrOut, "warning: server %s is below the supported floor (1.18); managedFields may be incomplete\n", t.GitVersion)
+	if w := tierWarning(t); w != "" {
+		fmt.Fprintln(streams.ErrOut, "warning:", w)
 	}
 	return t.GitVersion, t.Name
+}
+
+// tierWarning is the startup warning for a server below full support, or "".
+func tierWarning(t kube.Tier) string {
+	switch t.Name {
+	case "unsupported":
+		return fmt.Sprintf("server %s is below the supported floor (1.18); managedFields may be incomplete", t.GitVersion)
+	case "best-effort":
+		return fmt.Sprintf("server %s has best-effort support (1.18-1.21); Server-Side Apply is beta there, so results may be incomplete", t.GitVersion)
+	}
+	return ""
 }

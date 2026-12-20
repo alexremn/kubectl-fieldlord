@@ -136,3 +136,16 @@ func containsSub(ss []string, sub string) bool {
 type errStr string
 
 func (e errStr) Error() string { return string(e) }
+
+func TestScrub_DropsAnnotationsLeftEmptyByTheScrub(t *testing.T) {
+	only := u(map[string]any{"metadata": map[string]any{"name": "a",
+		"annotations": map[string]any{"kubectl.kubernetes.io/last-applied-configuration": "{}"}}})
+	if _, found, _ := unstructured.NestedFieldNoCopy(Scrub(only, false).Object, "metadata", "annotations"); found {
+		t.Error("an annotations map emptied by the scrub must be removed, or it diffs as a removed field")
+	}
+	other := u(map[string]any{"metadata": map[string]any{"name": "a",
+		"annotations": map[string]any{"kubectl.kubernetes.io/last-applied-configuration": "{}", "keep": "v"}}})
+	if got, _, _ := unstructured.NestedStringMap(Scrub(other, false).Object, "metadata", "annotations"); len(got) != 1 || got["keep"] != "v" {
+		t.Errorf("other annotations must survive, got %v", got)
+	}
+}

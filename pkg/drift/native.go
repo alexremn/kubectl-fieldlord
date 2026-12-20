@@ -38,6 +38,9 @@ type Finding struct {
 // most leaves, then most-recent Time, then lexicographic name). Errors if no
 // Apply manager exists and none was supplied.
 func Native(m ownership.Model, expectManager string) ([]Finding, error) {
+	if len(m.Paths) == 0 {
+		return nil, fmt.Errorf("no field ownership recorded (managedFields empty or undecodable); nothing to compare")
+	}
 	expected := expectManager
 	if expected == "" {
 		inferred, ok := inferPrimary(m)
