@@ -14,7 +14,7 @@ import (
 
 func helmAppliesReplicas() []metav1.ManagedFieldsEntry {
 	return []metav1.ManagedFieldsEntry{{Manager: "helm", Operation: metav1.ManagedFieldsOperationApply, APIVersion: "apps/v1",
-		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:replicas":{}}}`)}}}
+		FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:replicas":{}}}`)}}
 }
 
 // partialResolve mimics kube.Resolve with ContinueOnError: the objects it found
@@ -100,7 +100,7 @@ func TestRunDrift_RendersFoundObjectsWhenSomeAreMissing(t *testing.T) {
 func TestRunDrift_TableShowsDecodeWarnings(t *testing.T) {
 	streams, _, out, _ := genericiooptions.NewTestIOStreams()
 	mf := append(helmAppliesReplicas(), metav1.ManagedFieldsEntry{Manager: "weird", Operation: metav1.ManagedFieldsOperationUpdate,
-		APIVersion: "apps/v1", FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"z:bogus":{}}`)}})
+		APIVersion: "apps/v1", FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"z:bogus":{}}`)})
 	o := &cmdOptions{g: &globalOptions{output: "table", noColor: true, skipVersionCheck: true}, resolve: fakeResolve(deploy("api", mf))}
 	if err := runDrift(o, "helm", streams); err != nil {
 		t.Fatalf("unexpected error: %v", err)

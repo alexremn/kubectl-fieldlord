@@ -56,7 +56,7 @@ admission path.
 
 ### Typed SMD diff with OpenAPI v3 TypeConverter
 
-Use `sigs.k8s.io/structured-merge-diff/v6/typed.Compare` (the same library the
+Use `sigs.k8s.io/structured-merge-diff/v7/typed.Compare` (the same library the
 apiserver uses for its own merge operations) with a `TypeConverter` built from
 the OpenAPI v3 schema fetched from the live cluster at command startup. This
 gives merge-key-aware paths

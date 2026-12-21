@@ -9,7 +9,7 @@ import (
 func mfe(mgr string, op metav1.ManagedFieldsOperationType, apiVersion, sub, raw string) metav1.ManagedFieldsEntry {
 	return metav1.ManagedFieldsEntry{
 		Manager: mgr, Operation: op, APIVersion: apiVersion, Subresource: sub,
-		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(raw)},
+		FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(raw),
 	}
 }
 

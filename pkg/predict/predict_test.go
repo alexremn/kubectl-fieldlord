@@ -140,8 +140,8 @@ func TestProbe_SendsNonForcedDryRunApply(t *testing.T) {
 
 func TestParseManager(t *testing.T) {
 	cases := map[string]string{
-		`conflict with "helm"`:                                  "helm",
-		`conflict with "kube-controller-manager" using apps/v1`: "kube-controller-manager",
+		`conflict with "helm"`: "helm",
+		`conflict with "kube-controller-manager" using apps/v1`:                                             "kube-controller-manager",
 		`conflict with "argocd-controller" with subresource "status" using apps/v1 at 2024-01-01T00:00:00Z`: "argocd-controller",
 		`something unexpected`: "",
 	}

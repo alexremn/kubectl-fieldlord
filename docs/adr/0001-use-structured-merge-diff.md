@@ -15,7 +15,7 @@ UTF-8.
 Two options were considered:
 
 1. Hand-roll a `FieldsV1` parser.
-2. Reuse the upstream `sigs.k8s.io/structured-merge-diff/v6/fieldpath` package
+2. Reuse the upstream `sigs.k8s.io/structured-merge-diff/v7/fieldpath` package
    (`Set.FromJSON`, `Set.Leaves`, `Set.Iterate`, `Path.String`).
 
 ## Decision

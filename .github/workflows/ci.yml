@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
-        with: { go-version: '1.26', check-latest: true }
+        with: { go-version: '1.27', check-latest: true }
       - run: go build ./...
       - run: go vet ./...
       - run: go test -race -coverprofile=coverage.txt ./...
@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
-        with: { go-version: '1.26', check-latest: true }
+        with: { go-version: '1.27', check-latest: true }
       # Same version as go.mod's controller-runtime, so dependabot bumps move it.
       - run: go install sigs.k8s.io/controller-runtime/tools/setup-envtest@"$(go list -m -f '{{ .Version }}' sigs.k8s.io/controller-runtime)"
       - run: KUBEBUILDER_ASSETS="$(setup-envtest use "$K8S" -p path)" go test -race -count=1 -tags integration ./test/integration/
@@ -44,6 +44,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
-        with: { go-version: '1.26' }
+        with: { go-version: '1.27' }
       - uses: golangci/golangci-lint-action@v9
-        with: { version: v2.12.2, args: --build-tags integration }
+        with: { version: v2.16.0, args: --build-tags integration }

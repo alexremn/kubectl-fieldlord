@@ -35,7 +35,7 @@ func fakeResolve(us ...*unstructured.Unstructured) resolveFunc {
 func replicasMF(manager string) []metav1.ManagedFieldsEntry {
 	return []metav1.ManagedFieldsEntry{{
 		Manager: manager, Operation: metav1.ManagedFieldsOperationUpdate, APIVersion: "autoscaling/v2",
-		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:replicas":{}}}`)},
+		FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:replicas":{}}}`),
 	}}
 }
 
@@ -51,7 +51,7 @@ func deploy(name string, mf []metav1.ManagedFieldsEntry) *unstructured.Unstructu
 func TestExplainEnvelope_JSON(t *testing.T) {
 	u := deploy("api", []metav1.ManagedFieldsEntry{
 		{Manager: "hpa", Operation: metav1.ManagedFieldsOperationUpdate, APIVersion: "autoscaling/v2",
-			FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:replicas":{}}}`)}},
+			FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:replicas":{}}}`)},
 	})
 	env := explainEnvelope(u, ownership.Build(u.GetManagedFields()), "v1.34.2", "full")
 	var out bytes.Buffer

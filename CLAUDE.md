@@ -12,7 +12,7 @@ The `make` targets call the host toolchain:
 make build    # bin/kubectl-fieldlord, with version ldflags
 make test     # go test -race ./...   (unit only)
 make cover    # CI fails below 80% total
-make lint     # golangci-lint run; CI pins v2.12.2 and adds --build-tags integration
+make lint     # golangci-lint run; CI pins v2.16.0 and adds --build-tags integration
 
 go test -race ./pkg/drift -run TestName              # single test
 go test ./pkg/ownership -run Golden -update          # regenerate golden files
@@ -26,18 +26,18 @@ In Docker, matching CI:
 # lint, integration files included
 docker run --rm -v "$PWD":/src -w /src \
   -v kubectl-fieldlord-gomod:/go/pkg/mod -v kubectl-fieldlord-gocache:/root/.cache \
-  golangci/golangci-lint:v2.12.2 golangci-lint run --build-tags integration
+  golangci/golangci-lint:v2.16.0 golangci-lint run --build-tags integration
 
 # unit tests; append e.g. `./pkg/drift -run TestName` in place of ./...
 docker run --rm -v "$PWD":/src -w /src \
   -v kubectl-fieldlord-gomod:/go/pkg/mod -v kubectl-fieldlord-gocache:/root/.cache \
-  golang:1.26 go test -race ./...
+  golang:1.27 go test -race ./...
 
 # integration tests on a real kube-apiserver + etcd; CI runs K8S=1.34.1 and K8S=1.37.0
 docker run --rm -v "$PWD":/src -w /src -e K8S=1.37.0 \
   -v kubectl-fieldlord-gomod:/go/pkg/mod -v kubectl-fieldlord-gocache:/root/.cache \
   -v kubectl-fieldlord-envtest:/root/.local/share/kubebuilder-envtest \
-  golang:1.26 sh -c '
+  golang:1.27 sh -c '
     go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(go list -m -f "{{.Version}}" sigs.k8s.io/controller-runtime) &&
     KUBEBUILDER_ASSETS=$(setup-envtest use $K8S -p path) go test -race -count=1 -tags integration ./test/integration/'
 ```

@@ -10,8 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
-	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
-	"sigs.k8s.io/structured-merge-diff/v6/typed"
+	"sigs.k8s.io/structured-merge-diff/v7/fieldpath"
+	"sigs.k8s.io/structured-merge-diff/v7/typed"
 
 	"github.com/alexremn/kubectl-fieldlord/pkg/drift"
 )
@@ -32,7 +32,7 @@ func cannedDiff(t *testing.T, liveObj, desiredObj map[string]any, schemaUsed boo
 
 func deployWithReplicas(name, owner string, replicas int64) *unstructured.Unstructured {
 	d := deploy(name, []metav1.ManagedFieldsEntry{{Manager: owner, Operation: metav1.ManagedFieldsOperationUpdate, APIVersion: "apps/v1",
-		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:replicas":{}}}`)}}})
+		FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:replicas":{}}}`)}})
 	_ = unstructured.SetNestedField(d.Object, replicas, "spec", "replicas")
 	return d
 }

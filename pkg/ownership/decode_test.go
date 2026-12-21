@@ -15,7 +15,7 @@ func entry(raw string) metav1.ManagedFieldsEntry {
 		Operation:  metav1.ManagedFieldsOperationApply,
 		APIVersion: "apps/v1",
 		FieldsType: "FieldsV1",
-		FieldsV1:   &metav1.FieldsV1{Raw: []byte(raw)},
+		FieldsV1:   metav1.NewFieldsV1(raw),
 	}
 }
 
@@ -69,7 +69,7 @@ func TestDecodeEntry_TimeFormattedUTC(t *testing.T) {
 	tm := metav1.NewTime(time.Date(2026, 6, 14, 8, 30, 15, 0, time.FixedZone("CET", 2*3600)))
 	e := metav1.ManagedFieldsEntry{
 		Manager: "helm", Operation: metav1.ManagedFieldsOperationApply, APIVersion: "apps/v1",
-		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:replicas":{}}}`)},
+		FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:replicas":{}}}`),
 		Time: &tm,
 	}
 	owner, _, _, err := decodeEntry(e)
@@ -85,7 +85,7 @@ func TestDecodeEntry_TimeFormattedUTC(t *testing.T) {
 func TestDecodeEntry_WrongFieldsTypeWarns(t *testing.T) {
 	e := metav1.ManagedFieldsEntry{
 		Manager: "x", Operation: metav1.ManagedFieldsOperationApply,
-		FieldsType: "FieldsX", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{}}`)},
+		FieldsType: "FieldsX", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{}}`),
 	}
 	_, paths, warnings, err := decodeEntry(e)
 	if err != nil {

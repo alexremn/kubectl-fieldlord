@@ -78,7 +78,7 @@ parseable by `jq` and `encoding/json`.
 
 1. Live object and desired manifest are both decoded into
    `typed.TypedValue` using the `TypeConverter` from `typeconv.go`.
-2. `live.Compare(desired)` (from `sigs.k8s.io/structured-merge-diff/v6/typed`)
+2. `live.Compare(desired)` (from `sigs.k8s.io/structured-merge-diff/v7/typed`)
    produces Added / Modified / Removed path sets with merge-key-aware paths
    (e.g. `.spec.template.spec.containers[name="app"].image`).
 3. Server-managed metadata and (by default) status fields are scrubbed from
@@ -97,7 +97,7 @@ schema fetched at startup. When no schema is available for the type (CRDs
 without a published schema), it falls back to a deduced converter; affected
 paths are flagged `granularity: "list"` in output.
 
-**Key dependency:** `sigs.k8s.io/structured-merge-diff/v6/typed` — the `typed`
+**Key dependency:** `sigs.k8s.io/structured-merge-diff/v7/typed` — the `typed`
 sub-package (not just `fieldpath`) is now used directly for diff computation.
 This is the same library the apiserver uses for its own merge operations; the
 import is already a transitive dependency of client-go. See
@@ -112,7 +112,7 @@ The `drift -f` JSON envelope extends the base envelope with per-finding fields:
 ## FieldsV1 decoding
 
 `managedFields[].fieldsV1` is decoded with the upstream
-`sigs.k8s.io/structured-merge-diff/v6/fieldpath` library
+`sigs.k8s.io/structured-merge-diff/v7/fieldpath` library
 (`Set.FromJSON` → `Leaves().Iterate` → `Path.String()`). The encoding is a
 closed, documented grammar; decoding is deterministic and requires no LLM. See
 [ADR-0001](adr/0001-use-structured-merge-diff.md).

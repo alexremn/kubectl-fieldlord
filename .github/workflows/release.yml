@@ -23,8 +23,8 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
-          # Ship with the newest 1.26.x patch (stdlib security fixes), not
+          go-version: '1.27'
+          # Ship with the newest 1.27.x patch (stdlib security fixes), not
           # whatever version the runner happens to cache.
           check-latest: true
       - name: Generate third-party licenses

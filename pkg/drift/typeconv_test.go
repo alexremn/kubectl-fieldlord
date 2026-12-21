@@ -7,7 +7,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/managedfields"
-	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
+	"sigs.k8s.io/structured-merge-diff/v7/fieldpath"
 )
 
 func u(c map[string]any) *unstructured.Unstructured { return &unstructured.Unstructured{Object: c} }
@@ -31,7 +31,7 @@ func TestDiff_RemovedIntersectedWithOwned(t *testing.T) {
 	live := u(map[string]any{"apiVersion": "v1", "kind": "X", "spec": map[string]any{"paused": true, "foo": "bar"}})
 	desired := u(map[string]any{"apiVersion": "v1", "kind": "X", "spec": map[string]any{}})
 	mf := []metav1.ManagedFieldsEntry{{Manager: "helm", Operation: metav1.ManagedFieldsOperationApply,
-		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:paused":{}}}`)}}}
+		FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:paused":{}}}`)}}
 	owned := ManagerOwnedSet(mf, "helm")
 	cmp, _, err := Diff(desired, live, tc, owned)
 	if err != nil {
@@ -53,7 +53,7 @@ func TestDiff_ModifiedNotSuppressedByOwned(t *testing.T) {
 	live := u(map[string]any{"apiVersion": "v1", "kind": "X", "spec": map[string]any{"replicas": int64(1)}})
 	desired := u(map[string]any{"apiVersion": "v1", "kind": "X", "spec": map[string]any{"replicas": int64(2)}})
 	owned := ManagerOwnedSet([]metav1.ManagedFieldsEntry{{Manager: "z", Operation: metav1.ManagedFieldsOperationApply,
-		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:metadata":{"f:name":{}}}`)}}}, "z")
+		FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:metadata":{"f:name":{}}}`)}}, "z")
 	cmp, _, err := Diff(desired, live, tc, owned)
 	if err != nil {
 		t.Fatal(err)
@@ -66,11 +66,11 @@ func TestDiff_ModifiedNotSuppressedByOwned(t *testing.T) {
 
 func TestManagerOwnedSet_SkipsSubresourceNilOther(t *testing.T) {
 	mf := []metav1.ManagedFieldsEntry{
-		{Manager: "helm", Operation: metav1.ManagedFieldsOperationApply, FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:replicas":{}}}`)}},
-		{Manager: "helm", Subresource: "status", FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:status":{"f:x":{}}}`)}},
+		{Manager: "helm", Operation: metav1.ManagedFieldsOperationApply, FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:replicas":{}}}`)},
+		{Manager: "helm", Subresource: "status", FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:status":{"f:x":{}}}`)},
 		{Manager: "helm", FieldsV1: nil},
-		{Manager: "helm", FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{bad json`)}},
-		{Manager: "other", FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:other":{}}}`)}},
+		{Manager: "helm", FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{bad json`)},
+		{Manager: "other", FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:other":{}}}`)},
 	}
 	set := ManagerOwnedSet(mf, "helm")
 	if set.Empty() {
