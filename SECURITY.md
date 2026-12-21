@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.4.x   | ✅ |
+| 0.5.x   | ✅ |
 
 kubectl-fieldlord is pre-1.0; only the latest released minor receives fixes.
 
