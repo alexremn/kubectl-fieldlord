@@ -163,7 +163,7 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 	for _, t := range targets {
 		findings, warnings, err := o.diffTarget(t, expectManager, includeStatus)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("diffing %s: %w", o.ref(t.live), err))
+			errs = append(errs, fmt.Errorf("diffing %s: %w", o.ref(t.live), drift.HideSecretValue(t.live, err)))
 			continue
 		}
 		conflicts = conflicts || conflictCount(findings) > 0

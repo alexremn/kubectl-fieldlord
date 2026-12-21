@@ -12,6 +12,7 @@ import (
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"k8s.io/cli-runtime/pkg/resource"
 
+	"github.com/alexremn/kubectl-fieldlord/pkg/drift"
 	"github.com/alexremn/kubectl-fieldlord/pkg/kube"
 	"github.com/alexremn/kubectl-fieldlord/pkg/ownership"
 	"github.com/alexremn/kubectl-fieldlord/pkg/predict"
@@ -82,7 +83,7 @@ func runPredict(o *cmdOptions, data []byte, manager string, streams genericioopt
 	for _, t := range targets {
 		findings, warnings, err := o.predictTarget(t, manager, minor == knownBuggyConflictMinor, streams.ErrOut)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("could not predict for %s: %w", o.ref(t.live), err))
+			errs = append(errs, fmt.Errorf("could not predict for %s: %w", o.ref(t.live), drift.HideSecretValue(t.live, err)))
 			continue
 		}
 		conflicts = conflicts || len(findings) > 0

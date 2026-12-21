@@ -5,6 +5,7 @@ package integration
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,8 +81,11 @@ func TestCLI(t *testing.T) {
 		streams, _, out, errOut := genericiooptions.NewTestIOStreams()
 		root := cmd.NewRootCmd(streams)
 		root.SetArgs(append(args, "--kubeconfig", kubeconfig, "--cache-dir", filepath.Join(dir, "cache"), "-n", "default"))
-		code = exitCode(root.Execute())
-		return out.String(), errOut.String(), code
+		err := root.Execute()
+		if err != nil {
+			fmt.Fprintln(errOut, "Error:", err)
+		}
+		return out.String(), errOut.String(), exitCode(err)
 	}
 
 	t.Run("explain_json", func(t *testing.T) {
@@ -421,6 +425,26 @@ items:
 		}
 		if out, _, code := run("drift", "-f", file, "-o", "json"); code != 1 || out != "" {
 			t.Errorf("empty manifest: exit %d, stdout %q; want 1 and no output", code, out)
+		}
+	})
+
+	// An unquoted number is a type error, and the error text quotes the value.
+	t.Run("secret_type_error_hides_value", func(t *testing.T) {
+		secrets := dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: "secrets"}).Namespace("default")
+		if _, err := secrets.Patch(t.Context(), "cli-bad", types.ApplyPatchType, []byte(`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"cli-bad"},"stringData":{"pin":"1"}}`), metav1.PatchOptions{FieldManager: "helm"}); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "bad-secret.yaml")
+		for _, body := range []string{"stringData: {pin: 987654321}", "data: {pin: {x: 987654321}}", "data: [987654321]"} {
+			if err := os.WriteFile(file, []byte("apiVersion: v1\nkind: Secret\nmetadata: {name: cli-bad}\n"+body+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"drift", "-f", file, "--expect-manager", "helm"}, {"drift", "secret/cli-bad", "-f", file}, {"predict", "-f", file, "--as-manager", "helm"}} {
+				out, stderr, code := run(args...)
+				if code != 1 || !strings.Contains(stderr, "expected ") || strings.Contains(out+stderr, "87654321") {
+					t.Errorf("%v with %s: exit %d, want 1 and the field named without its value\n%s%s", args, body, code, out, stderr)
+				}
+			}
 		}
 	})
 
