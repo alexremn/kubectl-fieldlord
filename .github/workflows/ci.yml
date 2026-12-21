@@ -1,8 +1,12 @@
 name: ci
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_call:     # reusable: release.yml calls this so a release gates on tests
   workflow_dispatch: # manual trigger from the Actions tab
+permissions:
+  contents: read
 # A new push to a pull request cancels the run it replaces; a release gate always finishes.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -22,6 +26,8 @@ jobs:
           pct=$(go tool cover -func=coverage.txt | awk '/^total:/ {gsub("%","",$3); print $3}')
           echo "coverage: $pct%"
           awk "BEGIN{exit !($pct >= 80.0)}" || (echo "coverage below 80%" && exit 1)
+      # The release ships this file; fail here rather than after a tag is pushed.
+      - run: make third-party-licenses
   # envtest lane: a real kube-apiserver + etcd. Catches dependency bumps
   # (client-go, apimachinery, structured-merge-diff, controller-runtime) that
   # unit tests cannot see.

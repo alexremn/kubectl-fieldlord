@@ -15,4 +15,4 @@ cover:
 lint:
 	golangci-lint run
 third-party-licenses:
-	go run github.com/google/go-licenses@latest report ./... > THIRD_PARTY_LICENSES 2>/dev/null || true
+	go run github.com/google/go-licenses@v1.6.0 report ./... > THIRD_PARTY_LICENSES
