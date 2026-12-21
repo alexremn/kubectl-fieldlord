@@ -22,6 +22,20 @@ func (t *table) row(cells ...string) { t.rows = append(t.rows, cells) }
 
 var ansiEscape = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
+// Printable escapes characters a terminal could act on. Field names need it too: a
+// custom resource can use any, and the apiserver stores them as they are.
+func Printable(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "\\u%04x", r)
+		}
+	}
+	return b.String()
+}
+
 func visibleWidth(s string) int { return utf8.RuneCountInString(ansiEscape.ReplaceAllString(s, "")) }
 
 func (t *table) write(w io.Writer) error {
@@ -60,7 +74,7 @@ func ExplainTable(w io.Writer, m ownership.Model, noColor bool) error {
 			multi = "*"
 		}
 		for i, o := range p.Owners {
-			field := p.Path
+			field := Printable(p.Path)
 			if i > 0 {
 				field = "" // collapse repeated path for readability
 			}
@@ -100,7 +114,7 @@ func DriftTable(w io.Writer, findings []DriftRow, noColor, showValues bool) erro
 				op += " (" + f.ActualOwner.Subresource + ")"
 			}
 		}
-		row := []string{f.Path, colorizeManager(f.ExpectedManager, on), mgr, op, f.Change, fmt.Sprint(f.Attributed)}
+		row := []string{Printable(f.Path), colorizeManager(f.ExpectedManager, on), mgr, op, f.Change, fmt.Sprint(f.Attributed)}
 		if showValues {
 			row = append(row, valueCell(f.Desired, f.Change != "removed", f.ValuesHidden), valueCell(f.Live, f.Change != "added", f.ValuesHidden))
 		}
@@ -113,8 +127,7 @@ func DriftTable(w io.Writer, findings []DriftRow, noColor, showValues bool) erro
 const maxValueWidth = 60
 
 // valueCell renders a value as one line of JSON; exists is whether that side has the
-// field at all. Values come from the cluster, so characters a terminal could act on
-// are escaped.
+// field at all.
 func valueCell(v any, exists, hidden bool) string {
 	switch {
 	case !exists:
@@ -134,15 +147,7 @@ func valueCell(v any, exists, hidden bool) string {
 	if len(text) > maxValueWidth {
 		text = append(text[:maxValueWidth-1], '…')
 	}
-	var b strings.Builder
-	for _, r := range text {
-		if unicode.IsPrint(r) {
-			b.WriteRune(r)
-		} else {
-			fmt.Fprintf(&b, "\\u%04x", r)
-		}
-	}
-	return b.String()
+	return Printable(string(text))
 }
 
 // PredictRow is one predicted clobber for table rendering.
@@ -159,7 +164,7 @@ func PredictTable(w io.Writer, rows []PredictRow, noColor bool) error {
 	tb := &table{}
 	tb.row("FIELD", "CLOBBERS-MANAGER", "OPERATION")
 	for _, r := range rows {
-		tb.row(r.Field, colorizeManager(r.Manager, on), r.Operation)
+		tb.row(Printable(r.Field), colorizeManager(r.Manager, on), r.Operation)
 	}
 	return tb.write(w)
 }

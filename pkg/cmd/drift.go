@@ -121,7 +121,7 @@ func renderDriftTable(w io.Writer, noColor bool, ref string, findings []drift.Fi
 		return err
 	}
 	for _, warn := range warnings {
-		fmt.Fprintf(w, "warning: %s\n", warn)
+		fmt.Fprintf(w, "warning: %s\n", render.Printable(warn))
 	}
 	return nil
 }
@@ -182,7 +182,7 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 			} else if o.fromManifest {
 				w = o.ref(t.live) + ": " + w
 			}
-			fmt.Fprintf(streams.ErrOut, "warning: %s\n", w)
+			fmt.Fprintf(streams.ErrOut, "warning: %s\n", render.Printable(w))
 		}
 		if o.g.output != "table" {
 			envs = append(envs, driftEnvelope(t.live, findings, warnings, "", ""))

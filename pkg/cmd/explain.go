@@ -129,7 +129,7 @@ func renderExplainTable(w io.Writer, noColor bool, ref string, m ownership.Model
 		return err
 	}
 	for _, warn := range m.Warnings {
-		fmt.Fprintf(w, "warning: %s\n", warn)
+		fmt.Fprintf(w, "warning: %s\n", render.Printable(warn))
 	}
 	return nil
 }

@@ -103,3 +103,21 @@ func TestDrift_ShowValuesNeedsManifest(t *testing.T) {
 		t.Errorf("got %v, want an error: ownership alone has no desired value to show", err)
 	}
 }
+
+func TestWarningsEscapeFieldNames(t *testing.T) {
+	live := object("Thing", "s", map[string]any{"spec": map[string]any{"a\x1b[2K": "x"}})
+	desired := object("Thing", "s", map[string]any{"spec": map[string]any{"a\x1b[2K": "y"}})
+	o := &cmdOptions{g: &globalOptions{output: "table", noColor: true, skipVersionCheck: true}, resolve: fakeResolve(live)}
+	o.diff = cannedDiff(t, live.Object, desired.Object, true)
+	data, err := desired.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, _, _, errOut := genericiooptions.NewTestIOStreams()
+	if err := runDriftManifest(o, data, "helm", false, streams); err != nil {
+		t.Fatal(err)
+	}
+	if got := errOut.String(); !strings.Contains(got, `.spec.a\u001b[2K did not join`) || strings.Contains(got, "\x1b") {
+		t.Errorf("stderr %q, want the field name escaped", got)
+	}
+}
