@@ -62,15 +62,14 @@ New:
 - `--ignore-manager` and `--ignore-path` for `drift` and `drift -f`.
 - Kubernetes 0.38 libraries (structured-merge-diff v7).
 
-## v0.4.0
-
-Done, not released yet:
+## v0.4.0: many objects at once
 
 - Many objects at once: `-l` and `-A` for `explain` and `drift`; `drift -f` and
   `predict` without a resource check every object in the manifest (`helm template`
   output), and `--allow-missing` accepts objects that do not exist yet.
+- `drift` with `-l` or `-A` exits `1` when nothing matches.
 
-Planned:
+## v0.5.0
 
 - Desired and live values in `drift -f` findings, with Secret data hidden.
 - Suggested fix commands, printed and never run.
