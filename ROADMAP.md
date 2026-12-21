@@ -69,14 +69,21 @@ New:
   output), and `--allow-missing` accepts objects that do not exist yet.
 - `drift` with `-l` or `-A` exits `1` when nothing matches.
 
+## v0.4.1
+
+- `drift -f` and `predict` no longer print Secret values in error messages about a
+  broken manifest (a wrongly typed field, a missing `kind`, a YAML error). These
+  errors now give the position, not the parser's text.
+
 ## v0.5.0
 
 - Done, not released: `drift -f --show-values` shows the desired and live value of
   each field. Secrets stay hidden.
-- Done, not released: `drift -f` and `predict` no longer print Secret values in error
-  messages about a broken manifest (a wrongly typed field, a missing `kind`, a YAML
-  error). These errors now give the position, not the parser's text.
-- Suggested fix commands, printed and never run.
+- Done, not released: `predict --show-fix` prints the commands that would take the
+  reported fields, and never runs them. `drift -f` has no such flag: a forced apply
+  can overwrite fields that it does not report.
+- Done, not released: field names with control characters are escaped in tables and
+  warnings. A custom resource could use them to hide a row.
 - Offline input (objects from files, no cluster).
 
 ## Backlog

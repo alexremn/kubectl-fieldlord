@@ -62,7 +62,10 @@ type cmdOptions struct {
 	resolveManifest resolveManifestFunc
 	allowMissing    bool // objects that do not exist yet are a warning, not an error
 
+	skippedMissing bool // set when allowMissing let one through
+
 	showValues bool // drift -f only
+	fix        *fix // predict --show-fix only
 
 	typeConverter typeConverterFunc // explain only
 }
@@ -159,17 +162,24 @@ func hasApplyManager(entries []metav1.ManagedFieldsEntry, manager string) bool {
 	return false
 }
 
-// ownerForPath finds the owner of path in the model, preferring the named manager.
-func ownerForPath(model ownership.Model, path, manager string) *ownership.Owner {
+// ownerForPath finds the owner of path in the model, preferring the named manager,
+// and of its entries the one for subresource.
+func ownerForPath(model ownership.Model, path, manager, subresource string) *ownership.Owner {
 	for _, p := range model.Paths {
 		if p.Path != path {
 			continue
 		}
+		var named *ownership.Owner
 		for _, o := range p.Owners {
-			if o.Manager == manager {
-				oo := o
-				return &oo
+			if o.Manager == manager && o.Subresource == subresource {
+				return &o
 			}
+			if o.Manager == manager && named == nil {
+				named = &o
+			}
+		}
+		if named != nil {
+			return named
 		}
 		if len(p.Owners) > 0 {
 			oo := p.Owners[0]
@@ -183,7 +193,7 @@ func enrichConflicts(conflicts []predict.ConflictPath, model ownership.Model, lo
 	findings := make([]predictFinding, 0, len(conflicts))
 	for _, c := range conflicts {
 		f := predictFinding{Path: c.Field, LowConfidence: lowConfidence}
-		if o := ownerForPath(model, c.Field, c.Manager); o != nil {
+		if o := ownerForPath(model, c.Field, c.Manager, c.Subresource); o != nil {
 			f.CurrentOwner = o
 		} else if c.Manager != "" {
 			f.CurrentOwner = &ownership.Owner{Manager: c.Manager}

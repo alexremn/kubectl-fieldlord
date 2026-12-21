@@ -15,6 +15,7 @@ pkg/cmd/                    # cobra wiring: root, global flags, explain, drift, 
   manifest.go               #   which objects drift -f and predict check, and their desired state
   probe.go                  #   capability-probe helper (warn, never block)
   explain.go / drift.go / predict.go  # command construction + orchestration
+  fix.go                    #   predict --show-fix: kubectl commands, printed and never run
   exit.go                   #   ExitError{Code, Err}
 pkg/kube/                   # thin client layer: Resolve and ResolveManifest (resource.Builder), DetectTier, DynamicClient
 pkg/ownership/              # FieldsV1 decode (structured-merge-diff) + ownership model

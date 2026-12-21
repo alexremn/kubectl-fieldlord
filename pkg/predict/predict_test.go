@@ -99,7 +99,7 @@ func TestExtractConflicts_SortsByFieldThenManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("extractConflicts error = %v", err)
 	}
-	want := []ConflictPath{{".metadata.labels.x", "z"}, {".spec.replicas", "a"}, {".spec.replicas", "b"}}
+	want := []ConflictPath{{Field: ".metadata.labels.x", Manager: "z"}, {Field: ".spec.replicas", Manager: "a"}, {Field: ".spec.replicas", Manager: "b"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
@@ -120,7 +120,7 @@ func TestProbe_SendsNonForcedDryRunApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Probe error = %v", err)
 	}
-	if want := []ConflictPath{{".spec.replicas", "hpa"}}; !slices.Equal(conflicts, want) {
+	if want := []ConflictPath{{Field: ".spec.replicas", Manager: "hpa"}}; !slices.Equal(conflicts, want) {
 		t.Errorf("conflicts = %+v, want %+v", conflicts, want)
 	}
 	if got.GetPatchType() != types.ApplyPatchType || got.GetName() != "api" || got.GetNamespace() != "default" {
@@ -138,16 +138,17 @@ func TestProbe_SendsNonForcedDryRunApply(t *testing.T) {
 	}
 }
 
-func TestParseManager(t *testing.T) {
-	cases := map[string]string{
-		`conflict with "helm"`: "helm",
-		`conflict with "kube-controller-manager" using apps/v1`:                                             "kube-controller-manager",
-		`conflict with "argocd-controller" with subresource "status" using apps/v1 at 2024-01-01T00:00:00Z`: "argocd-controller",
-		`something unexpected`: "",
+func TestParseOwner(t *testing.T) {
+	cases := map[string][2]string{
+		`conflict with "helm"`: {"helm", ""},
+		`conflict with "kube-controller-manager" using apps/v1`:                                             {"kube-controller-manager", ""},
+		`conflict with "argocd-controller" with subresource "status" using apps/v1 at 2024-01-01T00:00:00Z`: {"argocd-controller", "status"},
+		`conflict with "a \"b\" with subresource \"scale\"" using v1`:                                       {`a "b" with subresource "scale"`, ""},
+		`something unexpected`: {},
 	}
 	for msg, want := range cases {
-		if got := parseManager(msg); got != want {
-			t.Errorf("parseManager(%q) = %q, want %q", msg, got, want)
+		if manager, subresource := parseOwner(msg); manager != want[0] || subresource != want[1] {
+			t.Errorf("parseOwner(%q) = %q, %q, want %q", msg, manager, subresource, want)
 		}
 	}
 }

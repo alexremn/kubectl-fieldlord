@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -25,13 +26,14 @@ func newPredictCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 	o := newCmdOptions(cf, g)
 	o.predict = realPredict(cf)
 	var manifestPath, asManager string
+	var showFix bool
 	cmd := &cobra.Command{
 		Use:           "predict [<resource>] -f <manifest> --as-manager <name>",
 		Short:         "Predict which fields a --force-conflicts apply would clobber",
 		Example:       "  kubectl fieldlord predict deploy/api -f desired.yaml --as-manager argocd-controller\n  helm template api ./chart --no-hooks | kubectl fieldlord predict -f - --as-manager helm",
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			o.args = args
 			if err := validateOutput(o.g.output); err != nil {
 				return err
@@ -53,12 +55,17 @@ func newPredictCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 			if err := o.resolveNamespace(); err != nil {
 				return err
 			}
+			if showFix {
+				flags, hidden := clusterFlags(cmd.Flags())
+				o.fix = &fix{manifest: manifestPath, flags: flags, hidden: hidden}
+			}
 			return runPredict(o, data, asManager, streams)
 		},
 	}
 	cmd.Flags().StringVarP(&manifestPath, "filename", "f", "", "Desired manifest (YAML or JSON; - for stdin)")
 	o.addAllowMissingFlag(cmd.Flags())
 	cmd.Flags().StringVar(&asManager, "as-manager", "", "Field manager whose forced apply to simulate (required)")
+	cmd.Flags().BoolVar(&showFix, "show-fix", false, "Print the kubectl commands that would take the reported fields, on stderr. They are never run")
 	return cmd
 }
 
@@ -87,6 +94,13 @@ func runPredict(o *cmdOptions, data []byte, manager string, streams genericioopt
 			continue
 		}
 		conflicts = conflicts || len(findings) > 0
+		if o.fix != nil {
+			for _, f := range findings {
+				if f.CurrentOwner != nil && f.CurrentOwner.Subresource == "scale" {
+					o.fix.scaled = append(o.fix.scaled, o.ref(t.live)+" "+f.Path)
+				}
+			}
+		}
 		if o.g.output != "table" {
 			envs = append(envs, predictEnvelope(t.live, findings, warnings, server, tier))
 			continue
@@ -96,7 +110,15 @@ func runPredict(o *cmdOptions, data []byte, manager string, streams genericioopt
 			return err
 		}
 	}
-	return o.finish(streams.Out, envs, o.fromManifest, errs, conflicts)
+	result := o.finish(streams.Out, envs, o.fromManifest, errs, conflicts)
+	if o.fix != nil && conflicts {
+		explicit := ""
+		if ns := o.configFlags.Namespace; ns != nil {
+			explicit = *ns
+		}
+		o.fix.print(streams.ErrOut, manager, explicit, targets, o.skippedMissing || errors.Join(errs...) != nil)
+	}
+	return result
 }
 
 // predictTarget probes one object. Its warnings are printed as they happen and

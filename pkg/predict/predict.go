@@ -20,8 +20,9 @@ import (
 // scraped from the conflict message. Field is a structured-merge-diff path string
 // identical to the ownership decoder's rendering (e.g. `.spec.replicas`).
 type ConflictPath struct {
-	Field   string
-	Manager string
+	Field       string
+	Manager     string
+	Subresource string // how Manager wrote the field; "" is the main resource
 }
 
 // Probe issues a non-force Server-Side Apply under DryRun:["All"] as fieldManager
@@ -54,7 +55,8 @@ func extractConflicts(err error) ([]ConflictPath, error) {
 			if c.Type != metav1.CauseTypeFieldManagerConflict {
 				continue
 			}
-			out = append(out, ConflictPath{Field: c.Field, Manager: parseManager(c.Message)})
+			manager, subresource := parseOwner(c.Message)
+			out = append(out, ConflictPath{Field: c.Field, Manager: manager, Subresource: subresource})
 		}
 	}
 	// A 409 with no field-manager causes is not an ownership conflict (e.g. a
@@ -72,20 +74,28 @@ func extractConflicts(err error) ([]ConflictPath, error) {
 	return out, nil
 }
 
-// parseManager extracts the manager from `conflict with "<name>"...`, reading the
-// first Go-quoted token (handles escaped quotes). Returns "" if the format differs.
-func parseManager(msg string) string {
-	rest, ok := strings.CutPrefix(msg, "conflict with ")
+// parseOwner reads `conflict with "<manager>" with subresource "<subresource>"...`,
+// where the second part is optional. What it cannot read is "".
+func parseOwner(msg string) (manager, subresource string) {
+	manager, rest := quotedAfter(msg, "conflict with ")
+	subresource, _ = quotedAfter(rest, " with subresource ")
+	return manager, subresource
+}
+
+// quotedAfter reads the Go-quoted string that follows prefix in s (it can hold
+// escaped quotes) and returns what comes after it.
+func quotedAfter(s, prefix string) (value, rest string) {
+	s, ok := strings.CutPrefix(s, prefix)
 	if !ok {
-		return ""
+		return "", ""
 	}
-	q, qerr := strconv.QuotedPrefix(rest)
-	if qerr != nil {
-		return ""
+	q, err := strconv.QuotedPrefix(s)
+	if err != nil {
+		return "", ""
 	}
-	s, uerr := strconv.Unquote(q)
-	if uerr != nil {
-		return ""
+	value, err = strconv.Unquote(q)
+	if err != nil {
+		return "", ""
 	}
-	return s
+	return value, s[len(q):]
 }

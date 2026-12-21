@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -485,6 +486,72 @@ items:
 			if shown := strings.Contains(out, "2001"); shown != slices.Contains(args, "--show-values") {
 				t.Errorf("%v: service values shown=%v:\n%s", args, shown, out)
 			}
+		}
+	})
+
+	// The printed commands have to work as they are, on the cluster predict looked at.
+	t.Run("predict_show_fix", func(t *testing.T) {
+		kubectlDir := os.Getenv("KUBEBUILDER_ASSETS")
+		if _, err := os.Stat(filepath.Join(kubectlDir, "kubectl")); err != nil {
+			t.Fatalf("envtest assets have no kubectl: %v", err)
+		}
+		applyDeploymentSSA(t.Context(), t, depRI, deploymentManifest("cli-fix", "default", "nginx:1", 2), "helm")
+		if _, err := depRI.Patch(t.Context(), "cli-fix", types.MergePatchType, []byte(`{"spec":{"replicas":7}}`), metav1.PatchOptions{FieldManager: "autoscaler"}, "scale"); err != nil {
+			t.Fatal(err)
+		}
+		file := writeManifest(t, dir, "it's a $(chart).json", deploymentManifest("cli-fix", "default", "nginx:1", 2))
+		out, stderr, code := run("predict", "-f", file, "--as-manager", "helm", "--show-fix", "-o", "json")
+		var envs []cliEnvelope
+		decode(t, out, &envs)
+		if code != 2 || !strings.Contains(stderr, "Deployment/cli-fix in default .spec.replicas was set through the scale subresource") {
+			t.Fatalf("exit %d, want 2 and a note about the scale write\n%s", code, stderr)
+		}
+		var commands []string
+		for line := range strings.Lines(stderr) {
+			if c, ok := strings.CutPrefix(line, "  kubectl "); ok {
+				commands = append(commands, "kubectl "+strings.TrimSpace(c))
+			}
+		}
+		if len(commands) != 2 {
+			t.Fatalf("commands %q, want a preview and an apply", commands)
+		}
+		replicas := func() (int64, []string) {
+			u, err := depRI.Get(t.Context(), "cli-fix", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, _, _ := unstructured.NestedInt64(u.Object, "spec", "replicas")
+			return n, ownerManagers(ownership.Build(u.GetManagedFields()).Paths, ".spec.replicas")
+		}
+		shell := func(command string) (string, error) {
+			c := exec.CommandContext(t.Context(), "sh", "-c", command)
+			c.Env = append(os.Environ(), "PATH="+kubectlDir+":"+os.Getenv("PATH"), "HOME="+dir)
+			b, err := c.CombinedOutput()
+			return string(b), err
+		}
+		// A new object was never checked, so there must be no command that creates it.
+		withNew := writeManifest(t, dir, "with-new.json", map[string]any{"apiVersion": "v1", "kind": "List", "items": []any{
+			deploymentManifest("cli-fix", "default", "nginx:1", 2),
+			map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "cli-new"}},
+		}})
+		if _, stderr, code := run("predict", "-f", withNew, "--as-manager", "helm", "--show-fix", "--allow-missing"); code != 2 || strings.Contains(stderr, "kubectl apply") || !strings.Contains(stderr, "No fix command: some objects were not checked") {
+			t.Errorf("new object: exit %d, want 2 and no command\n%s", code, stderr)
+		}
+		// kubectl diff exits 1 when there are differences.
+		if b, err := shell(commands[0]); err == nil || !strings.Contains(b, "-  replicas: 7") || !strings.Contains(b, "+  replicas: 2") {
+			t.Errorf("preview %s: %v\n%s", commands[0], err, b)
+		}
+		if n, owners := replicas(); n != 7 || !slices.Equal(owners, []string{"autoscaler"}) {
+			t.Errorf("after the preview: replicas %d owned by %v, want no change", n, owners)
+		}
+		if b, err := shell(commands[1]); err != nil {
+			t.Fatalf("apply %s: %v\n%s", commands[1], err, b)
+		}
+		if n, owners := replicas(); n != 2 || !slices.Equal(owners, []string{"helm"}) {
+			t.Errorf("after the apply: replicas %d owned by %v, want 2 owned by helm", n, owners)
+		}
+		if _, stderr, code := run("predict", "-f", file, "--as-manager", "helm", "--show-fix"); code != 0 || strings.Contains(stderr, "kubectl") {
+			t.Errorf("nothing left to fix: exit %d\n%s", code, stderr)
 		}
 	})
 

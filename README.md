@@ -325,7 +325,8 @@ is satisfied. This is a structural limitation of offline diffing. `predict` (whi
 issues an actual SSA dry-run) does not have this issue.
 
 **Pointer to `predict`:** for the server-authoritative clobber set (exactly which
-fields a `--force-conflicts` apply would overwrite), use `predict`. `drift -f`
+fields a `--force-conflicts` apply would overwrite), use `predict`. With `--show-fix` it
+also prints the commands to take them. `drift -f`
 and `predict` answer different questions and can legitimately return different
 results on the same resource — this is expected, not a bug. See
 [Three-way exit semantics](#three-way-exit-semantics).
@@ -381,7 +382,7 @@ answer to its own specific question.
 Show which fields a `--force-conflicts` apply would clobber and who currently owns them.
 
 ```
-kubectl fieldlord predict [<resource>] -f <manifest> --as-manager <name> [--allow-missing]
+kubectl fieldlord predict [<resource>] -f <manifest> --as-manager <name> [--show-fix] [--allow-missing]
 ```
 
 Both `-f` (file path or `-` for stdin) and `--as-manager` are required. With a resource, the manifest must hold exactly one object describing it; without one, every object in the manifest is checked (the same rules as `drift -f`, see [Whole manifests](#whole-manifests-helm-template)).
@@ -389,6 +390,28 @@ Both `-f` (file path or `-` for stdin) and `--as-manager` are required. With a r
 `predict` issues a Server-Side Apply dry-run (`DryRun:["All"]`, `Force:false`) against the live object. The conflict set returned — the fields a `--force-conflicts` would overwrite — is the output. No change is persisted. See the [Safety & Privacy](#safety--privacy) section for webhook considerations.
 
 `predict` requires Kubernetes >= 1.22 (Server-Side Apply GA). It fast-fails with an error on older servers.
+
+**`--show-fix`** prints the commands that would take the reported fields, a preview and
+the forced apply. fieldlord never runs them:
+
+```
+To take these fields for "helm" and overwrite their values, apply the manifest. This changes everything in it, not only these fields.
+Preview:
+  kubectl diff --server-side --force-conflicts --field-manager=helm --namespace=prod -f api.yaml
+Apply:
+  kubectl apply --server-side --force-conflicts --field-manager=helm --namespace=prod -f api.yaml
+To leave these fields to their current owners, remove them from the manifest.
+```
+
+- They go to stderr, so JSON and YAML output stays valid, and they repeat your
+  connection flags such as `--context`. A `--token`, or a URL with a login in it, is
+  replaced with a placeholder. The quoting is for POSIX shells, not PowerShell.
+- There is no command when an object was not checked, including new ones that
+  `--allow-missing` let through, or when the manifest has objects outside the
+  namespace given with `-n`.
+- If Helm, Argo CD, Flux or another tool deploys the manifest, use that tool's own way
+  to force the change, or it may not know about it.
+- `kubectl diff` prints field values, though not those of Secrets.
 
 **Example:**
 

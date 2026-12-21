@@ -36,6 +36,7 @@ func (o *cmdOptions) manifestTargets(command string, data []byte, errOut io.Writ
 	objs, missing, err := o.resolveManifest(o.configFlags, o.namespace, data)
 	errs := []error{err}
 	if o.allowMissing && len(objs) > 0 {
+		o.skippedMissing = len(missing) > 0
 		for _, m := range missing {
 			fmt.Fprintf(errOut, "warning: %v; not checked\n", m)
 		}

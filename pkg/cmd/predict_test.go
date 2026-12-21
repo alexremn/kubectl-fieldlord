@@ -198,12 +198,12 @@ func TestOwnerForPath_FallbackFirstOwner(t *testing.T) {
 		},
 	}}}
 	// Ask for "argocd" which isn't an owner — should fall back to first owner (hpa).
-	got := ownerForPath(model, ".spec.replicas", "argocd")
+	got := ownerForPath(model, ".spec.replicas", "argocd", "")
 	if got == nil || got.Manager != "hpa" {
 		t.Errorf("expected fallback to first owner hpa, got %+v", got)
 	}
 	// Path not in model at all — should return nil.
-	if got2 := ownerForPath(model, ".spec.unknown", "hpa"); got2 != nil {
+	if got2 := ownerForPath(model, ".spec.unknown", "hpa", ""); got2 != nil {
 		t.Errorf("absent path must return nil, got %+v", got2)
 	}
 }
