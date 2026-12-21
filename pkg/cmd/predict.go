@@ -21,12 +21,13 @@ import (
 const knownBuggyConflictMinor = 27 // kubernetes #119141, ~v1.27.x
 
 func newPredictCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams genericiooptions.IOStreams) *cobra.Command {
-	o := &cmdOptions{configFlags: cf, g: g, resolve: kube.Resolve, predict: realPredict(cf)}
+	o := newCmdOptions(cf, g)
+	o.predict = realPredict(cf)
 	var manifestPath, asManager string
 	cmd := &cobra.Command{
-		Use:           "predict <resource> -f <manifest> --as-manager <name>",
+		Use:           "predict [<resource>] -f <manifest> --as-manager <name>",
 		Short:         "Predict which fields a --force-conflicts apply would clobber",
-		Example:       "  kubectl fieldlord predict deploy/api -f desired.yaml --as-manager argocd-controller",
+		Example:       "  kubectl fieldlord predict deploy/api -f desired.yaml --as-manager argocd-controller\n  helm template api ./chart --no-hooks | kubectl fieldlord predict -f - --as-manager helm",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -34,9 +35,10 @@ func newPredictCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 			if err := validateOutput(o.g.output); err != nil {
 				return err
 			}
-			if len(args) != 1 {
-				return fmt.Errorf("predict requires exactly one resource (e.g. deploy/api)")
+			if len(args) > 1 {
+				return fmt.Errorf("predict takes at most one resource (e.g. deploy/api); without one it checks every object in the manifest")
 			}
+			o.fromManifest = len(args) == 0
 			if manifestPath == "" {
 				return fmt.Errorf("predict requires -f <manifest> (use - for stdin)")
 			}
@@ -71,56 +73,51 @@ func runPredict(o *cmdOptions, data []byte, manager string, streams genericioopt
 		return fmt.Errorf("predict requires SSA (Kubernetes >= 1.22); server is %s", server)
 	}
 
-	infos, err := o.resolve(o.configFlags, o.namespace, o.args)
-	if err != nil {
-		return err
+	targets, resolveErr := o.manifestTargets("predict", data)
+	// Check every object even when one fails; report all errors at the end.
+	errs := []error{resolveErr}
+	envs := []render.Envelope{}
+	conflicts := false
+	for _, t := range targets {
+		findings, warnings, err := o.predictTarget(t, manager, minor == knownBuggyConflictMinor, streams.ErrOut)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("could not predict for %s: %w", o.ref(t.live), err))
+			continue
+		}
+		conflicts = conflicts || len(findings) > 0
+		if o.g.output != "table" {
+			envs = append(envs, predictEnvelope(t.live, findings, warnings, server, tier))
+			continue
+		}
+		fmt.Fprintf(streams.Out, "# %s would-clobber set\n", o.ref(t.live))
+		if err := render.PredictTable(streams.Out, toPredictRows(findings), o.g.noColor); err != nil {
+			return err
+		}
 	}
-	if len(infos) != 1 {
-		return fmt.Errorf("predict requires exactly one resource, got %d", len(infos))
-	}
-	info := infos[0]
-	u, ok := info.Object.(*unstructured.Unstructured)
-	if !ok {
-		return fmt.Errorf("unexpected object type %T for %s", info.Object, info.Name)
-	}
+	return o.finish(streams.Out, envs, o.fromManifest, errs, conflicts)
+}
 
-	doc, m, err := singleDocument(data)
-	if err != nil {
-		return err
-	}
-	if err := checkSameObject(&unstructured.Unstructured{Object: m}, u); err != nil {
-		return err
-	}
-
-	warnings := []string{} // printed as they happen and repeated in the envelope
+// predictTarget probes one object. Its warnings are printed as they happen and
+// returned for the envelope.
+func (o *cmdOptions) predictTarget(t manifestTarget, manager string, lowConf bool, errOut io.Writer) ([]predictFinding, []string, error) {
+	warnings := []string{}
 	warn := func(s string) {
 		warnings = append(warnings, s)
-		fmt.Fprintf(streams.ErrOut, "warning: %s\n", s)
+		fmt.Fprintf(errOut, "warning: %s\n", s)
 	}
-	mf := u.GetManagedFields()
+	mf := t.live.GetManagedFields()
 	if !hasApplyManager(mf, manager) {
-		warn(fmt.Sprintf("%q is not an existing Apply manager on %s/%s; the prediction may be meaningless",
-			manager, u.GetKind(), u.GetName()))
+		warn(fmt.Sprintf("%q is not an existing Apply manager on %s; the prediction may be meaningless", manager, o.ref(t.live)))
 	}
 
-	conflicts, perr := o.predict(context.TODO(), info, doc, manager)
-	if perr != nil {
-		return fmt.Errorf("could not predict for %s/%s: %w", u.GetKind(), u.GetName(), perr)
+	conflicts, err := o.predict(context.TODO(), t.info, t.doc, manager)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	lowConf := minor == knownBuggyConflictMinor
 	if lowConf && len(conflicts) > 0 {
 		warn("server ~1.27 may report an inaccurate conflict set (kubernetes #119141)")
 	}
-	findings := enrichConflicts(conflicts, ownership.Build(mf), lowConf)
-
-	if rerr := renderPredict(streams.Out, o.g.output, o.g.noColor, u, findings, warnings, server, tier); rerr != nil {
-		return rerr
-	}
-	if len(findings) > 0 {
-		return &ExitError{Code: 2}
-	}
-	return nil
+	return enrichConflicts(conflicts, ownership.Build(mf), lowConf), warnings, nil
 }
 
 // predictTier probes the server tier for the predict floor + #119141 gating.
@@ -141,25 +138,15 @@ func predictTier(o *cmdOptions, streams genericiooptions.IOStreams) (server, tie
 	return t.GitVersion, t.Name, t.Minor, true
 }
 
-func renderPredict(w io.Writer, output string, noColor bool, u *unstructured.Unstructured, findings []predictFinding, warnings []string, server, tier string) error {
-	switch output {
-	case "json", "yaml":
-		env := render.Envelope{
-			SchemaVersion: render.SchemaVersion,
-			Command:       "predict",
-			Resource:      resourceRefOf(u),
-			ServerVersion: server,
-			SupportTier:   tier,
-			Findings:      findings,
-			Warnings:      warnings,
-		}
-		if output == "json" {
-			return render.JSON(w, env)
-		}
-		return render.YAML(w, env)
-	default:
-		fmt.Fprintf(w, "# %s/%s would-clobber set\n", u.GetKind(), u.GetName())
-		return render.PredictTable(w, toPredictRows(findings), noColor)
+func predictEnvelope(u *unstructured.Unstructured, findings []predictFinding, warnings []string, server, tier string) render.Envelope {
+	return render.Envelope{
+		SchemaVersion: render.SchemaVersion,
+		Command:       "predict",
+		Resource:      resourceRefOf(u),
+		ServerVersion: server,
+		SupportTier:   tier,
+		Findings:      findings,
+		Warnings:      warnings,
 	}
 }
 

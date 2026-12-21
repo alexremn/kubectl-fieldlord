@@ -1,15 +1,31 @@
 package kube
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/cli-runtime/pkg/resource"
 )
 
+// listChunk is kubectl's page size for list requests.
+const listChunk = 500
+
+// Filter selects objects by something other than their name.
+type Filter struct {
+	LabelSelector string
+	AllNamespaces bool
+}
+
 // Resolve turns kubectl-style resource refs (e.g. "deploy/api") into *resource.Info
 // objects. Fetched objects include managedFields (the builder does not strip them).
-func Resolve(getter resource.RESTClientGetter, namespace string, args []string) ([]*resource.Info, error) {
+func Resolve(getter resource.RESTClientGetter, namespace string, filter Filter, args []string) ([]*resource.Info, error) {
 	r := resource.NewBuilder(getter).
 		Unstructured().
-		NamespaceParam(namespace).DefaultNamespace().
+		NamespaceParam(namespace).DefaultNamespace().AllNamespaces(filter.AllNamespaces).
+		LabelSelectorParam(filter.LabelSelector).
+		RequestChunksOf(listChunk).
 		ResourceTypeOrNameArgs(true, args...).
 		ContinueOnError().
 		Latest().
@@ -19,4 +35,46 @@ func Resolve(getter resource.RESTClientGetter, namespace string, args []string) 
 		return nil, err
 	}
 	return r.Infos()
+}
+
+// ManifestObject is one object of a manifest and its live counterpart.
+type ManifestObject struct {
+	Desired *unstructured.Unstructured
+	Live    *resource.Info
+}
+
+// ResolveManifest reads every object in a multi-document manifest (List kinds
+// included) and fetches its live counterpart. Objects without a namespace get
+// the given one. It returns the pairs it found together with an error for each
+// object it could not read or fetch.
+func ResolveManifest(getter resource.RESTClientGetter, namespace string, data []byte) ([]ManifestObject, error) {
+	infos, err := resource.NewBuilder(getter).
+		Unstructured().
+		NamespaceParam(namespace).DefaultNamespace().
+		Stream(bytes.NewReader(data), "desired manifest").
+		ContinueOnError().
+		Flatten().
+		Do().
+		Infos()
+	if err == nil && len(infos) == 0 {
+		return nil, errors.New("desired manifest is empty")
+	}
+	errs := []error{err}
+	var out []ManifestObject
+	for _, info := range infos {
+		desired, ok := info.Object.(*unstructured.Unstructured)
+		if !ok {
+			errs = append(errs, fmt.Errorf("unexpected object type %T for %s", info.Object, info.Name))
+			continue
+		}
+		if !info.Namespaced() {
+			desired.SetNamespace("") // the apiserver drops it too; kept, it would show as added
+		}
+		if err := info.Get(); err != nil { // replaces info.Object with the live object
+			errs = append(errs, fmt.Errorf("%s/%s: %w", desired.GetKind(), desired.GetName(), err))
+			continue
+		}
+		out = append(out, ManifestObject{Desired: desired, Live: info})
+	}
+	return out, errors.Join(errs...)
 }

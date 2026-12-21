@@ -9,8 +9,71 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/cli-runtime/pkg/resource"
 	"sigs.k8s.io/yaml"
 )
+
+// manifestTarget is one object to compare with its desired state.
+type manifestTarget struct {
+	info    *resource.Info
+	live    *unstructured.Unstructured
+	desired *unstructured.Unstructured
+	doc     []byte // desired as sent to the apiserver
+}
+
+// manifestTargets returns the objects command has to check: the named resource, or
+// every object in the manifest. Targets can come with an error for the others.
+func (o *cmdOptions) manifestTargets(command string, data []byte) ([]manifestTarget, error) {
+	if !o.fromManifest {
+		t, err := o.namedTarget(command, data)
+		if err != nil {
+			return nil, err
+		}
+		return []manifestTarget{t}, nil
+	}
+	objs, err := o.resolveManifest(o.configFlags, o.namespace, data)
+	errs := []error{err}
+	targets := make([]manifestTarget, 0, len(objs))
+	for _, obj := range objs {
+		live, ok := obj.Live.Object.(*unstructured.Unstructured)
+		if !ok {
+			errs = append(errs, fmt.Errorf("unexpected object type %T for %s", obj.Live.Object, obj.Live.Name))
+			continue
+		}
+		doc, err := obj.Desired.MarshalJSON()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("encoding %s: %w", o.ref(obj.Desired), err))
+			continue
+		}
+		targets = append(targets, manifestTarget{info: obj.Live, live: live, desired: obj.Desired, doc: doc})
+	}
+	return targets, errors.Join(errs...)
+}
+
+// namedTarget pairs the one resource given as an argument with the one object in
+// the manifest.
+func (o *cmdOptions) namedTarget(command string, data []byte) (manifestTarget, error) {
+	infos, err := o.resolve(o.configFlags, o.namespace, o.args)
+	if err != nil {
+		return manifestTarget{}, err
+	}
+	if len(infos) != 1 {
+		return manifestTarget{}, fmt.Errorf("%s requires exactly one resource, got %d", command, len(infos))
+	}
+	live, ok := infos[0].Object.(*unstructured.Unstructured)
+	if !ok {
+		return manifestTarget{}, fmt.Errorf("unexpected object type %T for %s", infos[0].Object, infos[0].Name)
+	}
+	doc, m, err := singleDocument(data)
+	if err != nil {
+		return manifestTarget{}, err
+	}
+	desired := &unstructured.Unstructured{Object: m}
+	if err := checkSameObject(desired, live); err != nil {
+		return manifestTarget{}, err
+	}
+	return manifestTarget{info: infos[0], live: live, desired: desired, doc: doc}, nil
+}
 
 // singleDocument returns the one object in a desired manifest, as its own
 // document bytes and decoded. Empty and comment-only documents are skipped; a
@@ -33,7 +96,7 @@ func singleDocument(data []byte) (doc []byte, obj map[string]any, err error) {
 			continue
 		}
 		if obj != nil {
-			return nil, nil, errors.New("desired manifest holds more than one object; pass exactly one")
+			return nil, nil, errors.New("desired manifest holds more than one object; pass exactly one, or leave out the resource argument to check them all")
 		}
 		doc, obj = d, m
 	}

@@ -13,6 +13,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"k8s.io/client-go/dynamic"
@@ -274,12 +275,157 @@ func TestCLI(t *testing.T) {
 		})
 	}
 
+	t.Run("filters", func(t *testing.T) {
+		coreRI := func(r string) dynamic.NamespaceableResourceInterface {
+			return dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: r})
+		}
+		ns := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]interface{}{"name": "cli-other"}}}
+		if _, err := coreRI("namespaces").Create(t.Context(), ns, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, in := range []string{"default", "cli-other"} {
+			m := deploymentManifest("cli-filtered", in, "nginx:1", 2)
+			m["metadata"].(map[string]interface{})["labels"] = map[string]interface{}{"pick": "me"}
+			applyDeploymentSSA(t.Context(), t, dyn.Resource(deployGVR).Namespace(in), m, "helm")
+		}
+		for _, c := range []struct {
+			args  []string
+			where []string
+		}{
+			{[]string{"-l", "pick=me"}, []string{"default"}},
+			{[]string{"-l", "pick=me", "-A"}, []string{"cli-other", "default"}},
+		} {
+			for _, command := range []string{"explain", "drift"} {
+				out, stderr, code := run(append([]string{command, "deploy", "-o", "json"}, c.args...)...)
+				if code != 0 {
+					t.Fatalf("%s %v: exit %d, want 0\nstdout: %s\nstderr: %s", command, c.args, code, out, stderr)
+				}
+				var envs []cliEnvelope
+				decode(t, out, &envs)
+				got := make([]string, 0, len(envs))
+				for _, e := range envs {
+					got = append(got, e.Resource.Namespace)
+				}
+				slices.Sort(got)
+				if !slices.Equal(got, c.where) {
+					t.Errorf("%s %v: namespaces %v, want %v", command, c.args, got, c.where)
+				}
+			}
+		}
+		if _, stderr, code := run("explain", "deploy", "-l", "pick=nobody"); code != 0 || !strings.Contains(stderr, "no resources matched") {
+			t.Errorf("explain, no match: exit %d, stderr %q; want 0 and a warning", code, stderr)
+		}
+		if out, _, code := run("drift", "deploy", "-l", "pick=nobody", "-o", "json"); code != 1 || out != "" {
+			t.Errorf("drift, no match: exit %d, stdout %q; want 1 and no output", code, out)
+		}
+		for _, args := range [][]string{{"deploy/cli-api", "-A"}, {"deploy/cli-api", "-l", "pick=me"}} {
+			if out, _, code := run(append([]string{"drift"}, args...)...); code != 1 || out != "" {
+				t.Errorf("drift %v: exit %d, stdout %q; a name with a filter must be an error", args, code, out)
+			}
+		}
+	})
+
+	// What `helm template` prints: several documents, no namespaces, comments, a
+	// cluster-scoped object that names a namespace anyway, and a List.
+	t.Run("whole_manifest", func(t *testing.T) {
+		const chart = `---
+# Source: chart/templates/empty.yaml
+---
+# Source: chart/templates/role.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cli-chart
+  namespace: default
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get"]
+---
+apiVersion: v1
+kind: List
+items:
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: cli-chart
+  data:
+    key: helm
+    other: helm
+`
+		role := `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"cli-chart"},"rules":[{"apiGroups":[""],"resources":["pods"],"verbs":["get"]}]}`
+		cm := func(data string) string {
+			return `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cli-chart"},"data":` + data + `}`
+		}
+		apply := func(ri dynamic.ResourceInterface, manager, body string) {
+			t.Helper()
+			if _, err := ri.Patch(t.Context(), "cli-chart", types.ApplyPatchType, []byte(body), metav1.PatchOptions{FieldManager: manager, Force: ptr.To(true)}); err != nil {
+				t.Fatalf("apply as %s: %v", manager, err)
+			}
+		}
+		cms := dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).Namespace("default")
+		apply(dyn.Resource(schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"}), "helm", role)
+		apply(cms, "helm", cm(`{"key":"helm","other":"helm"}`))
+
+		file := filepath.Join(dir, "chart.yaml")
+		check := func(content string, wantCode int, wantKinds []string, conflictOn string) {
+			t.Helper()
+			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"drift", "-f", file, "--expect-manager", "helm"}, {"predict", "-f", file, "--as-manager", "helm"}} {
+				out, stderr, code := run(append(args, "-o", "json")...)
+				if code != wantCode {
+					t.Fatalf("%s: exit %d, want %d\nstdout: %s\nstderr: %s", args[0], code, wantCode, out, stderr)
+				}
+				var envs []cliEnvelope
+				decode(t, out, &envs)
+				kinds := make([]string, 0, len(envs))
+				for _, e := range envs {
+					kinds = append(kinds, e.Resource.Kind)
+					want := 0
+					if e.Resource.Kind == conflictOn {
+						want = 1
+					}
+					if len(e.Findings) != want || len(e.Warnings) != 0 {
+						t.Errorf("%s %s: findings %v, want %d; warnings %v, want none", args[0], e.Resource.Kind, e.Findings, want, e.Warnings)
+					}
+				}
+				if !slices.Equal(kinds, wantKinds) {
+					t.Errorf("%s checked %v, want %v", args[0], kinds, wantKinds)
+				}
+			}
+		}
+		both := []string{"ClusterRole", "ConfigMap"}
+		check(chart, 0, both, "")
+
+		apply(cms, "editor", cm(`{"key":"changed"}`))
+		check(chart, 2, both, "ConfigMap")
+
+		// Not in the cluster, or of an unknown kind: exit 1, the rest still shown.
+		check(chart+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cli-gone\n", 1, both, "ConfigMap")
+		check("apiVersion: example.com/v1\nkind: Nope\nmetadata:\n  name: x\n"+chart, 1, both, "ConfigMap")
+
+		if err := os.WriteFile(file, []byte("---\n# nothing\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, _, code := run("drift", "-f", file, "-o", "json"); code != 1 || out != "" {
+			t.Errorf("empty manifest: exit %d, stdout %q; want 1 and no output", code, out)
+		}
+	})
+
 	t.Run("missing_resource_exit_one", func(t *testing.T) {
 		_, _, code := run("explain", "deploy/does-not-exist")
 		if code != 1 {
 			t.Errorf("exit %d, want 1", code)
 		}
 	})
+}
+
+type cliEnvelope struct {
+	Resource struct{ Kind, Name, Namespace string }
+	Findings []map[string]any `json:"findings"`
+	Warnings []string         `json:"warnings"`
 }
 
 // exitCode mirrors cmd/kubectl-fieldlord's mapping of RunE errors to exit codes.

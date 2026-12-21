@@ -64,8 +64,14 @@ New:
 
 ## v0.4.0
 
-- Many objects at once: `-l` selectors, `-A`, and `helm template` output as the
-  desired state.
+Done, not released yet:
+
+- Many objects at once: `-l` and `-A` for `explain` and `drift`; `drift -f` and
+  `predict` without a resource check every object in the manifest (`helm template`
+  output).
+
+Planned:
+
 - Desired and live values in `drift -f` findings, with Secret data hidden.
 - Suggested fix commands, printed and never run.
 - Offline input (objects from files, no cluster).

@@ -59,7 +59,7 @@ Fields owned only through the `status` subresource are never compared with the m
 
 **No false all-clear.** When a result is uncertain, return an error or a warning, not an empty finding set. For example, `predict` treats a 409 without field-manager causes as an error, because the apply would fail.
 
-**Exit codes are a public contract**, used as CI gates: `0` clean, `1` error, `2` findings. Commands return `&ExitError{Code: 2}` with a nil `Err` for findings, and `main.run` maps it. `drift -f` returns 2 only for conflicts, and only with `--expect-manager`.
+**Exit codes are a public contract**, used as CI gates: `0` clean, `1` error, `2` findings. Commands return `&ExitError{Code: 2}` with a nil `Err` for findings, and `main.run` maps it. `drift -f` returns 2 only for conflicts, and only with `--expect-manager`. With several objects, 1 outranks 2 and the objects that could be checked are still shown (`finish` in `pkg/cmd/options.go`).
 
 **The JSON/YAML envelope is also public** (`schemaVersion: v1`, `pkg/render/envelope.go`). `warnings` must be `[]`, never null. New per-finding fields should be `omitempty`.
 
@@ -67,7 +67,7 @@ Fields owned only through the `status` subresource are never compared with the m
 
 ## Testing
 
-`cmdOptions` in `pkg/cmd/options.go` has three injectable functions (`resolve`, `predict`, `diff`). Unit tests replace them and set `skipVersionCheck`, so `runExplain`, `runDrift`, `runDriftManifest` and `runPredict` need no cluster. The real client glue is covered only by the integration tests, where `TestCLI` runs the whole command tree against envtest.
+`cmdOptions` in `pkg/cmd/options.go` has injectable functions (`resolve`, `resolveManifest`, `predict`, `diff`, `typeConverter`). Unit tests replace them and set `skipVersionCheck`, so `runExplain`, `runDrift`, `runDriftManifest` and `runPredict` need no cluster. The real client glue is covered only by the integration tests, where `TestCLI` runs the whole command tree against envtest.
 
 ## Conventions
 

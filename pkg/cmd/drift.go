@@ -20,15 +20,15 @@ import (
 )
 
 func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams genericiooptions.IOStreams) *cobra.Command {
-	o := &cmdOptions{configFlags: cf, g: g, resolve: kube.Resolve}
+	o := newCmdOptions(cf, g)
 	o.diff = realDriftDiff(o)
 	var expectManager string
 	var desiredPath string
 	var includeStatus bool
 	cmd := &cobra.Command{
-		Use:           "drift <resource>...",
+		Use:           "drift <resource>... | drift [<resource>] -f <manifest>",
 		Short:         "Attribute ownership drift to a fieldManager",
-		Example:       "  kubectl fieldlord drift deploy/api\n  kubectl fieldlord drift deploy/api --expect-manager helm\n  kubectl fieldlord drift deploy/api --ignore-manager kube-controller-manager",
+		Example:       "  kubectl fieldlord drift deploy/api\n  kubectl fieldlord drift deploy/api --expect-manager helm\n  kubectl fieldlord drift deploy/api --ignore-manager kube-controller-manager\n  kubectl fieldlord drift deploy,sts -A -l team=payments --expect-manager helm\n  helm template api ./chart --no-hooks | kubectl fieldlord drift -f - --expect-manager helm",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -37,9 +37,10 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 				return err
 			}
 			if desiredPath != "" {
-				if len(args) != 1 {
-					return fmt.Errorf("drift -f requires exactly one resource (e.g. deploy/api)")
+				if len(args) > 1 {
+					return fmt.Errorf("drift -f takes at most one resource (e.g. deploy/api); without one it checks every object in the manifest")
 				}
+				o.fromManifest = len(args) == 0
 				data, rerr := readManifest(desiredPath, streams.In)
 				if rerr != nil {
 					return rerr
@@ -64,6 +65,9 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 	cmd.Flags().StringArrayVar(&o.ignore.Managers, "ignore-manager", nil, "Do not report fields owned by this manager (repeatable)")
 	cmd.Flags().StringArrayVar(&o.ignore.Paths, "ignore-path", nil, "Do not report this field; exact path as printed, e.g. .spec.replicas (repeatable)")
 	cmd.Flags().BoolVar(&includeStatus, "include-status", false, "Include the status subresource in the diff")
+	o.addFilterFlags(cmd.Flags())
+	cmd.MarkFlagsMutuallyExclusive("filename", "selector")
+	cmd.MarkFlagsMutuallyExclusive("filename", "all-namespaces")
 	return cmd
 }
 
@@ -73,6 +77,10 @@ func runDrift(o *cmdOptions, expectManager string, streams genericiooptions.IOSt
 	if resolveErr != nil && len(infos) == 0 {
 		return resolveErr
 	}
+	if len(infos) == 0 && o.filter != (kube.Filter{}) {
+		return errors.New("no resources matched; nothing was checked") // likely a mistyped selector
+	}
+	warnNothingMatched(streams.ErrOut, infos)
 	// Check every object even when one fails; report all errors at the end.
 	errs := []error{resolveErr}
 	envs := []render.Envelope{}
@@ -86,37 +94,24 @@ func runDrift(o *cmdOptions, expectManager string, streams genericiooptions.IOSt
 		model := ownership.Build(u.GetManagedFields())
 		findings, err := drift.Native(model, expectManager, o.ignore)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s/%s: %w", u.GetKind(), u.GetName(), err))
+			errs = append(errs, fmt.Errorf("%s: %w", o.ref(u), err))
 			continue
 		}
 		// Unattributed findings are shown but do not by themselves gate.
 		anyFindings = anyFindings || attributedCount(findings) > 0
 		if o.g.output == "table" {
-			if err := renderDriftTable(streams.Out, o.g.noColor, u, findings, model.Warnings, expectManager); err != nil {
+			if err := renderDriftTable(streams.Out, o.g.noColor, o.ref(u), findings, model.Warnings, expectManager); err != nil {
 				return err
 			}
 			continue
 		}
 		envs = append(envs, driftEnvelope(u, findings, model.Warnings, server, tier))
 	}
-	failed := errors.Join(errs...)
-	// With nothing checked, print nothing: a bare [] would read as an all-clear.
-	if o.g.output != "table" && (len(envs) > 0 || failed == nil) {
-		if err := renderEnvelopes(streams.Out, o.g.output, envs, len(infos) != 1 || resolveErr != nil); err != nil {
-			return err
-		}
-	}
-	if failed != nil {
-		return failed
-	}
-	if anyFindings {
-		return &ExitError{Code: 2}
-	}
-	return nil
+	return o.finish(streams.Out, envs, o.asArray(infos, resolveErr), errs, anyFindings)
 }
 
-func renderDriftTable(w io.Writer, noColor bool, u *unstructured.Unstructured, findings []drift.Finding, warnings []string, expectManager string) error {
-	fmt.Fprintf(w, "# %s/%s drift vs %s\n", u.GetKind(), u.GetName(), driftBaseline(expectManager))
+func renderDriftTable(w io.Writer, noColor bool, ref string, findings []drift.Finding, warnings []string, expectManager string) error {
+	fmt.Fprintf(w, "# %s drift vs %s\n", ref, driftBaseline(expectManager))
 	if err := render.DriftTable(w, toRows(findings), noColor); err != nil {
 		return err
 	}
@@ -155,27 +150,47 @@ func toRows(findings []drift.Finding) []render.DriftRow {
 	return rows
 }
 
-func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeStatus bool, streams genericiooptions.IOStreams) error {
-	infos, err := o.resolve(o.configFlags, o.namespace, o.args)
-	if err != nil {
-		return err
-	}
-	if len(infos) != 1 {
-		return fmt.Errorf("drift -f requires exactly one resource, got %d", len(infos))
-	}
-	live, ok := infos[0].Object.(*unstructured.Unstructured)
-	if !ok {
-		return fmt.Errorf("unexpected object type %T for %s", infos[0].Object, infos[0].Name)
-	}
+// removalsUnchecked is the same for every object, so it is printed once.
+const removalsUnchecked = "removed fields are not reported without --expect-manager (they cannot be told apart from server defaults)"
 
-	_, m, err := singleDocument(data)
-	if err != nil {
-		return err
+func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeStatus bool, streams genericiooptions.IOStreams) error {
+	targets, resolveErr := o.manifestTargets("drift -f", data)
+	// Check every object even when one fails; report all errors at the end.
+	errs := []error{resolveErr}
+	envs := []render.Envelope{}
+	conflicts, saidUnchecked := false, false
+	for _, t := range targets {
+		findings, warnings, err := o.diffTarget(t, expectManager, includeStatus)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("diffing %s: %w", o.ref(t.live), err))
+			continue
+		}
+		conflicts = conflicts || conflictCount(findings) > 0
+		for _, w := range warnings {
+			if w == removalsUnchecked {
+				if saidUnchecked {
+					continue
+				}
+				saidUnchecked = true
+			} else if o.fromManifest {
+				w = o.ref(t.live) + ": " + w
+			}
+			fmt.Fprintf(streams.ErrOut, "warning: %s\n", w)
+		}
+		if o.g.output != "table" {
+			envs = append(envs, driftEnvelope(t.live, findings, warnings, "", ""))
+			continue
+		}
+		fmt.Fprintf(streams.Out, "# %s drift vs manifest (expect %s)\n", o.ref(t.live), driftBaseline(expectManager))
+		if err := render.DriftTable(streams.Out, toRows(findings), o.g.noColor); err != nil {
+			return err
+		}
 	}
-	desired := &unstructured.Unstructured{Object: m}
-	if err := checkSameObject(desired, live); err != nil {
-		return err
-	}
+	return o.finish(streams.Out, envs, o.fromManifest, errs, conflicts)
+}
+
+func (o *cmdOptions) diffTarget(t manifestTarget, expectManager string, includeStatus bool) ([]drift.Finding, []string, error) {
+	live, desired := t.live, t.desired
 	if desired.GetAPIVersion() == "" {
 		desired.SetAPIVersion(live.GetAPIVersion())
 	}
@@ -187,9 +202,9 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 	model := ownership.Build(mf)
 	managerOwned := drift.ManagerOwnedSet(mf, expectManager)
 
-	cmp, schemaUsed, derr := o.diff(drift.Scrub(desired, includeStatus), drift.Scrub(live, includeStatus), managerOwned)
-	if derr != nil {
-		return fmt.Errorf("diffing %s/%s: %w", live.GetKind(), live.GetName(), derr)
+	cmp, schemaUsed, err := o.diff(drift.Scrub(desired, includeStatus), drift.Scrub(live, includeStatus), managerOwned)
+	if err != nil {
+		return nil, nil, err
 	}
 	added, modified, removed := drift.CollectChanged(cmp)
 	findings := drift.Manifest(added, modified, removed, model, expectManager, o.ignore, schemaUsed)
@@ -199,7 +214,7 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 	// say so when that filter hides every removal.
 	switch {
 	case expectManager == "":
-		warnings = append(warnings, "removed fields are not reported without --expect-manager (they cannot be told apart from server defaults)")
+		warnings = append(warnings, removalsUnchecked)
 	case managerOwned.Empty():
 		warnings = append(warnings, fmt.Sprintf("%q owns no fields on %s/%s; removed fields are not reported", expectManager, live.GetKind(), live.GetName()))
 	}
@@ -211,29 +226,7 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 			warnings = append(warnings, fmt.Sprintf("changed field %s did not join a managedFields owner (possible path-rendering mismatch)", f.Path))
 		}
 	}
-	for _, w := range warnings {
-		fmt.Fprintf(streams.ErrOut, "warning: %s\n", w)
-	}
-
-	switch o.g.output {
-	case "json", "yaml":
-		env := driftEnvelope(live, findings, warnings, "", "")
-		if o.g.output == "json" {
-			err = render.JSON(streams.Out, env)
-		} else {
-			err = render.YAML(streams.Out, env)
-		}
-	default:
-		fmt.Fprintf(streams.Out, "# %s/%s drift vs manifest (expect %s)\n", live.GetKind(), live.GetName(), driftBaseline(expectManager))
-		err = render.DriftTable(streams.Out, toRows(findings), o.g.noColor)
-	}
-	if err != nil {
-		return err
-	}
-	if conflictCount(findings) > 0 {
-		return &ExitError{Code: 2}
-	}
-	return nil
+	return findings, warnings, nil
 }
 
 func conflictCount(findings []drift.Finding) int {
@@ -247,14 +240,16 @@ func conflictCount(findings []drift.Finding) int {
 }
 
 func realDriftDiff(o *cmdOptions) diffFunc {
+	var tc managedfields.TypeConverter // built once: it downloads every schema
 	return func(desired, live *unstructured.Unstructured, managerOwned *fieldpath.Set) (*typed.Comparison, bool, error) {
-		disco, err := o.configFlags.ToDiscoveryClient()
-		if err != nil {
-			return nil, false, fmt.Errorf("discovery client: %w", err)
-		}
-		tc, err := drift.BuildTypeConverter(disco)
-		if err != nil {
-			tc = managedfields.NewDeducedTypeConverter()
+		if tc == nil {
+			disco, err := o.configFlags.ToDiscoveryClient()
+			if err != nil {
+				return nil, false, fmt.Errorf("discovery client: %w", err)
+			}
+			if tc, err = drift.BuildTypeConverter(disco); err != nil {
+				tc = managedfields.NewDeducedTypeConverter()
+			}
 		}
 		return drift.Diff(desired, live, tc, managerOwned)
 	}

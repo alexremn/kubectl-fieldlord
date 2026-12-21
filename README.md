@@ -59,7 +59,7 @@ You can also grab a static binary from the [release assets](https://github.com/a
 Show who owns each field of a resource, decoded from `managedFields`.
 
 ```
-kubectl fieldlord explain <resource>...
+kubectl fieldlord explain <resource>... [-l <selector>] [-A]
 ```
 
 Aliases: `own`, `who`
@@ -123,14 +123,22 @@ kubectl fieldlord explain deploy/api -o json
 
 `atomic` is `true` when the field is a list or map that Server-Side Apply treats as one value (e.g. container `args`), so one manager owns all of it. It comes from the cluster's OpenAPI schema. Without a usable schema, `explain` adds a warning and marks only elements of index-keyed lists. Fields the schema leaves untyped stay `false`.
 
-When querying multiple resources with `-o json` or `-o yaml`, the output is a top-level array of envelopes (`[]` when nothing matches). If some of the requested objects cannot be fetched or checked, the others are still shown (as an array) and the command exits `1`; if none could be checked, nothing is printed.
+**Many objects:** `-l/--selector` picks objects by label and `-A/--all-namespaces` looks in every namespace. Both also work with `drift`, and need resource types rather than names:
+
+```bash
+kubectl fieldlord explain deploy,sts -l team=payments -A
+```
+
+If nothing matches, `drift` with `-l` or `-A` exits `1`, so a mistyped selector cannot pass a CI gate. `explain` prints a warning and exits `0`.
+
+When querying multiple resources, or with `-l` or `-A` whatever the number of matches, with `-o json` or `-o yaml`, the output is a top-level array of envelopes (`[]` when nothing matches). If some of the requested objects cannot be fetched or checked, the others are still shown (as an array) and the command exits `1`; if none could be checked, nothing is printed.
 
 ### `drift` — attribute ownership drift
 
 Flag fields owned by a manager other than the expected one.
 
 ```
-kubectl fieldlord drift <resource>... [--expect-manager <name>] [--ignore-manager <name>]... [--ignore-path <path>]...
+kubectl fieldlord drift <resource>... [-l <selector>] [-A] [--expect-manager <name>] [--ignore-manager <name>]... [--ignore-path <path>]...
 ```
 
 Without `--expect-manager`, `drift` infers the primary applier: the `Apply`-operation manager that owns the most leaf fields (tie-break: most leaves → most-recent time → alphabetical name). Fields written through the `status` subresource are not compared with the main applier. An object with no `managedFields` is an error (exit `1`), not a clean result.
@@ -178,14 +186,17 @@ Compare a desired manifest against the live object and attribute every changed
 field to its owner in `managedFields`.
 
 ```
-kubectl fieldlord drift <resource> -f <manifest> [--expect-manager <name>] [--include-status] [--ignore-manager <name>]... [--ignore-path <path>]...
+kubectl fieldlord drift [<resource>] -f <manifest> [--expect-manager <name>] [--include-status] [--ignore-manager <name>]... [--ignore-path <path>]...
 ```
 
-`-f` accepts a file path or `-` for stdin. Exactly one resource may be
-specified. The manifest must hold exactly one object (empty and comment-only
-YAML documents are skipped), and that object must be the resource: a different
-kind, name or namespace is an error. The diff is computed entirely offline after the initial GET — no
-dry-run is issued.
+`-f` accepts a file path or `-` for stdin. The diff is computed entirely offline
+after the initial GET — no dry-run is issued.
+
+- **With a resource**, the manifest must hold exactly one object (empty and
+  comment-only YAML documents are skipped), and that object must be the resource:
+  a different kind, name or namespace is an error.
+- **Without a resource**, every object in the manifest is checked, see
+  [Whole manifests](#whole-manifests-helm-template).
 
 **Example:**
 
@@ -267,7 +278,7 @@ native drift output and only present in manifest mode.
 | Code | Meaning |
 |------|---------|
 | `0`  | No conflicts. Self-changes, additions, and degraded findings do not gate exit 2. |
-| `1`  | Decode error, not-exactly-one-resource, a manifest with several objects or for another object, or other runtime error. |
+| `1`  | Decode error, an object that is not in the cluster, a manifest that does not match the named resource, or other runtime error. |
 | `2`  | At least one **conflict** (a Modified or Removed field owned by a manager other than `--expect-manager`). Only emitted when `--expect-manager` is named. |
 
 **Empty `--expect-manager` is informational.** Without a named baseline, every
@@ -301,6 +312,24 @@ and `predict` answer different questions and can legitimately return different
 results on the same resource — this is expected, not a bug. See
 [Three-way exit semantics](#three-way-exit-semantics).
 
+#### Whole manifests (`helm template`)
+
+Leave out the resource and `drift -f` and `predict` check every object in the
+manifest, `List` items included:
+
+```bash
+helm template api ./chart -n prod --no-hooks | kubectl fieldlord drift -f - -n prod --expect-manager helm
+helm template api ./chart -n prod --no-hooks | kubectl fieldlord predict -f - -n prod --as-manager helm
+```
+
+- Objects without a namespace are looked up in `-n`, or the kubeconfig default.
+- An object that is not in the cluster cannot be compared: the others are still
+  shown and the command exits `1`. That includes objects the chart is about to
+  add. `--no-hooks` leaves out Helm hooks, which usually no longer exist.
+- `-o json|yaml` is always an array, one envelope per object that was checked.
+- One run exits `1` if any object could not be checked, else `2` if any has a
+  conflict, else `0`.
+
 ---
 
 ### Three-way exit semantics
@@ -328,10 +357,10 @@ answer to its own specific question.
 Show which fields a `--force-conflicts` apply would clobber and who currently owns them.
 
 ```
-kubectl fieldlord predict <resource> -f <manifest> --as-manager <name>
+kubectl fieldlord predict [<resource>] -f <manifest> --as-manager <name>
 ```
 
-Both `-f` (file path or `-` for stdin) and `--as-manager` are required. Exactly one resource may be specified per invocation, and the manifest must hold exactly one object describing it (the same rules as `drift -f`).
+Both `-f` (file path or `-` for stdin) and `--as-manager` are required. With a resource, the manifest must hold exactly one object describing it; without one, every object in the manifest is checked (the same rules as `drift -f`, see [Whole manifests](#whole-manifests-helm-template)).
 
 `predict` issues a Server-Side Apply dry-run (`DryRun:["All"]`, `Force:false`) against the live object. The conflict set returned — the fields a `--force-conflicts` would overwrite — is the output. No change is persisted. See the [Safety & Privacy](#safety--privacy) section for webhook considerations.
 

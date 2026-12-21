@@ -13,7 +13,6 @@ import (
 	"sigs.k8s.io/structured-merge-diff/v7/typed"
 
 	"github.com/alexremn/kubectl-fieldlord/pkg/drift"
-	"github.com/alexremn/kubectl-fieldlord/pkg/kube"
 	"github.com/alexremn/kubectl-fieldlord/pkg/ownership"
 	"github.com/alexremn/kubectl-fieldlord/pkg/render"
 )
@@ -23,7 +22,7 @@ func schemaGVK(g, v, k string) schema.GroupVersionKind {
 }
 
 func newExplainCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams genericiooptions.IOStreams) *cobra.Command {
-	o := &cmdOptions{configFlags: cf, g: g, resolve: kube.Resolve}
+	o := newCmdOptions(cf, g)
 	o.typeConverter = func(gvs []schema.GroupVersion) (managedfields.TypeConverter, error) {
 		disco, err := cf.ToDiscoveryClient()
 		if err != nil {
@@ -31,11 +30,11 @@ func newExplainCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 		}
 		return drift.BuildTypeConverter(disco, gvs...)
 	}
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:           "explain <resource>...",
 		Aliases:       []string{"own", "who"},
 		Short:         "Show per-field ownership from managedFields",
-		Example:       "  kubectl fieldlord explain deploy/api\n  kubectl fieldlord explain deploy/api -o json",
+		Example:       "  kubectl fieldlord explain deploy/api\n  kubectl fieldlord explain deploy/api -o json\n  kubectl fieldlord explain deploy -l app=api -A",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -52,6 +51,8 @@ func newExplainCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 			return runExplain(o, streams)
 		},
 	}
+	o.addFilterFlags(cmd.Flags())
+	return cmd
 }
 
 func runExplain(o *cmdOptions, streams genericiooptions.IOStreams) error {
@@ -60,6 +61,7 @@ func runExplain(o *cmdOptions, streams genericiooptions.IOStreams) error {
 	if resolveErr != nil && len(infos) == 0 {
 		return resolveErr
 	}
+	warnNothingMatched(streams.ErrOut, infos)
 	// Only json/yaml show atomic, so the table needs no schema.
 	var tc managedfields.TypeConverter
 	var tcErr error
@@ -78,7 +80,7 @@ func runExplain(o *cmdOptions, streams genericiooptions.IOStreams) error {
 		}
 		model := ownership.Build(u.GetManagedFields())
 		if o.g.output == "table" {
-			if err := renderExplainTable(streams.Out, o.g.noColor, u, model, server, tier); err != nil {
+			if err := renderExplainTable(streams.Out, o.g.noColor, o.ref(u), model, server, tier); err != nil {
 				return err
 			}
 			continue
@@ -89,7 +91,7 @@ func runExplain(o *cmdOptions, streams genericiooptions.IOStreams) error {
 		envs = append(envs, explainEnvelope(u, model, server, tier))
 	}
 	if o.g.output != "table" {
-		if err := renderEnvelopes(streams.Out, o.g.output, envs, len(infos) != 1 || resolveErr != nil); err != nil {
+		if err := renderEnvelopes(streams.Out, o.g.output, envs, o.asArray(infos, resolveErr)); err != nil {
 			return err
 		}
 	}
@@ -121,8 +123,8 @@ func renderEnvelopes(w io.Writer, output string, envs []render.Envelope, asArray
 	return render.YAML(w, v)
 }
 
-func renderExplainTable(w io.Writer, noColor bool, u *unstructured.Unstructured, m ownership.Model, server, tier string) error {
-	fmt.Fprintf(w, "# %s/%s (server %s, tier %s)\n", u.GetKind(), u.GetName(), server, tier)
+func renderExplainTable(w io.Writer, noColor bool, ref string, m ownership.Model, server, tier string) error {
+	fmt.Fprintf(w, "# %s (server %s, tier %s)\n", ref, server, tier)
 	if err := render.ExplainTable(w, m, noColor); err != nil {
 		return err
 	}

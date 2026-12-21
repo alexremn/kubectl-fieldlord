@@ -11,11 +11,12 @@ cmd/kubectl-fieldlord/      # package main: entrypoint + exit-code mapping (run(
 internal/buildinfo/         # ldflag-injected Version/Commit/Date
 pkg/cmd/                    # cobra wiring: root, global flags, explain, drift, predict, version
   root.go                   #   NewRootCmd: ConfigFlags + globalOptions as persistent flags
-  options.go                #   cmdOptions (incl. injectable resolve/predict/diff funcs), validateOutput
+  options.go                #   cmdOptions (incl. injectable resolve/predict/diff funcs), validateOutput, finish
+  manifest.go               #   which objects drift -f and predict check, and their desired state
   probe.go                  #   capability-probe helper (warn, never block)
   explain.go / drift.go / predict.go  # command construction + orchestration
   exit.go                   #   ExitError{Code, Err}
-pkg/kube/                   # thin client layer: Resolve (resource.Builder), DetectTier, DynamicClient
+pkg/kube/                   # thin client layer: Resolve and ResolveManifest (resource.Builder), DetectTier, DynamicClient
 pkg/ownership/              # FieldsV1 decode (structured-merge-diff) + ownership model
   model.go                  #   Owner, OwnedPath, Model
   decode.go                 #   decodeEntry: one managedFields entry -> leaf paths
@@ -48,8 +49,8 @@ No package imports a package above it. `pkg/ownership`, `pkg/drift`, and
 
 ## Testability: injected resolver
 
-`cmdOptions` carries a `resolve resolveFunc` field whose production value is
-`kube.Resolve`. Commands call `o.resolve(...)` rather than `kube.Resolve`
+`cmdOptions` carries a `resolve resolveFunc` field whose production value wraps
+`kube.Resolve` (and `resolveManifest`, for `kube.ResolveManifest`). Commands call `o.resolve(...)` rather than `kube.Resolve`
 directly, so `runExplain`/`runDrift` orchestration is unit-tested by injecting a
 fake resolver that returns canned objects — no live cluster required. Combined
 with `--skip-version-check` (which short-circuits the capability probe), the full
@@ -73,7 +74,11 @@ integration test.
 
 When more than one resource is requested with `-o json|yaml`, the output is a
 single top-level **array** of envelopes (not concatenated documents), so it is
-parseable by `jq` and `encoding/json`.
+parseable by `jq` and `encoding/json`. With `-l`, `-A` or a manifest checked
+without a resource argument it is always an array, so the shape does not depend on
+how many objects matched. `finish` in `options.go` sets the exit code for `drift`,
+`drift -f` and `predict`: an object that could not be checked (`1`) outranks
+findings (`2`).
 
 ## Manifest-attributed drift (`drift -f`)
 

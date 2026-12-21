@@ -47,13 +47,11 @@ Show every field and its owner:
 kubectl fieldlord explain deploy/replicas-fight
 ```
 
-Ask what `demo`'s next apply would take back from the HPA. `predict` takes a
-manifest with exactly one object, so save the Deployment document from
-`examples/hpa-replicas-fight.yaml` (without the HPA) as `deployment.yaml`, then
-run:
+Ask what `demo`'s next apply would take back from the HPA. Without a resource
+argument, `predict` checks every object in the manifest:
 
 ```bash
-kubectl fieldlord predict deploy/replicas-fight -f deployment.yaml --as-manager demo
+kubectl fieldlord predict -f examples/hpa-replicas-fight.yaml --as-manager demo
 ```
 
 If `.spec.replicas` is listed (exit code 2), you have reproduced the fight.
