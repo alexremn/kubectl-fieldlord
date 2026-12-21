@@ -16,7 +16,7 @@ func TestDriftTable_ChangeColumn(t *testing.T) {
 			ActualOwner: &ownership.Owner{Manager: "hpa", Operation: ownership.OperationUpdate}},
 	}
 	var out bytes.Buffer
-	if err := DriftTable(&out, rows, true); err != nil {
+	if err := DriftTable(&out, rows, true, false); err != nil {
 		t.Fatal(err)
 	}
 	s := out.String()

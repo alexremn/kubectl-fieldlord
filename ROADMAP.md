@@ -71,7 +71,11 @@ New:
 
 ## v0.5.0
 
-- Desired and live values in `drift -f` findings, with Secret data hidden.
+- Done, not released: `drift -f --show-values` shows the desired and live value of
+  each field. Secrets stay hidden.
+- Done, not released: `drift -f` and `predict` no longer print Secret values in error
+  messages about a broken manifest (a wrongly typed field, a missing `kind`, a YAML
+  error). These errors now give the position, not the parser's text.
 - Suggested fix commands, printed and never run.
 - Offline input (objects from files, no cluster).
 

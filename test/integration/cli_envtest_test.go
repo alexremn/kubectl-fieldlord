@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -425,6 +426,78 @@ items:
 		}
 		if out, _, code := run("drift", "-f", file, "-o", "json"); code != 1 || out != "" {
 			t.Errorf("empty manifest: exit %d, stdout %q; want 1 and no output", code, out)
+		}
+	})
+
+	t.Run("show_values", func(t *testing.T) {
+		create := func(resource, name, body string) {
+			t.Helper()
+			ri := dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: resource}).Namespace("default")
+			if _, err := ri.Patch(t.Context(), name, types.ApplyPatchType, []byte(body), metav1.PatchOptions{FieldManager: "helm"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The first port leaves its protocol, part of the list key, to the default.
+		service := func(tcp, udp string) string {
+			return `{"apiVersion":"v1","kind":"Service","metadata":{"name":"cli-values"},"spec":{"ports":[{"name":"a","port":53,"targetPort":` + tcp + `},{"name":"b","port":53,"protocol":"UDP","targetPort":` + udp + `}]}}`
+		}
+		secret := func(v string) string {
+			return `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"cli-values","annotations":{"copy":"` + v + `"}},"data":{"k":"` + v + `"}}`
+		}
+		create("services", "cli-values", service("1001", "1002"))
+		create("secrets", "cli-values", secret("bGl2ZQ=="))
+
+		file := filepath.Join(dir, "values.yaml")
+		if err := os.WriteFile(file, []byte(service("2001", "2002")+"\n---\n"+secret("ZGVzaXJlZA==")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		driftArgs := []string{"drift", "-f", file, "--expect-manager", "helm"}
+		out, stderr, code := run(append(slices.Clone(driftArgs), "--show-values", "-o", "json")...)
+		var envs []cliEnvelope
+		decode(t, out, &envs)
+		if code != 0 || len(envs) != 2 {
+			t.Fatalf("exit %d, %d envelopes; want 0 and 2\n%s", code, len(envs), stderr)
+		}
+		got := map[string][2]any{}
+		for _, f := range envs[0].Findings {
+			got[f["path"].(string)] = [2]any{f["desired"], f["live"]}
+		}
+		want := map[string][2]any{
+			`.spec.ports[port=53,protocol="TCP"].targetPort`: {2001.0, 1001.0},
+			`.spec.ports[port=53,protocol="UDP"].targetPort`: {2002.0, 1002.0},
+		}
+		if !maps.Equal(got, want) || len(envs[0].Warnings) != 0 {
+			t.Errorf("service values %v, want %v; warnings %v", got, want, envs[0].Warnings)
+		}
+		if len(envs[1].Findings) != 2 {
+			t.Errorf("secret findings %v, want .data.k and the annotation", envs[1].Findings)
+		}
+		for _, f := range envs[1].Findings {
+			if f["valuesHidden"] != true || f["desired"] != nil || f["live"] != nil {
+				t.Errorf("secret finding %v, want only valuesHidden", f)
+			}
+		}
+		for _, args := range [][]string{{"--show-values"}, {"--show-values", "-o", "json"}, {"--show-values", "-o", "yaml"}, {}, {"-o", "json"}} {
+			out, stderr, _ := run(append(slices.Clone(driftArgs), args...)...)
+			if strings.Contains(out+stderr, "bGl2ZQ") || strings.Contains(out+stderr, "ZGVzaXJlZA") {
+				t.Errorf("%v printed a Secret value:\n%s%s", args, out, stderr)
+			}
+			if shown := strings.Contains(out, "2001"); shown != slices.Contains(args, "--show-values") {
+				t.Errorf("%v: service values shown=%v:\n%s", args, shown, out)
+			}
+		}
+	})
+
+	// The apiserver accepts a repeated variable; its values have to be shown together.
+	t.Run("show_values_duplicate_key", func(t *testing.T) {
+		obj := deploymentManifest("cli-dup", "default", "nginx:1", 1)
+		app := obj["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+		app["env"] = []any{map[string]any{"name": "X", "value": "1"}}
+		applyDeploymentSSA(t.Context(), t, depRI, obj, "helm")
+		app["env"] = []any{map[string]any{"name": "X", "value": "1"}, map[string]any{"name": "X", "value": "2"}}
+		out, stderr, code := run("drift", "-f", writeManifest(t, dir, "dup.json", obj), "--expect-manager", "helm", "--show-values")
+		if code != 0 || !strings.Contains(out, `[{"name":"X","value":"1"},{"name":"X","value":"2"}]  <none>`) || stderr != "" {
+			t.Errorf("exit %d\n%s%s", code, out, stderr)
 		}
 	})
 

@@ -65,6 +65,8 @@ Fields owned only through the `status` subresource are never compared with the m
 
 **Read-only promise.** `explain` and `drift` only issue GETs; `predict` must keep both dry-run and non-force. The README's Safety section guarantees this; `TestProbe_SendsNonForcedDryRunApply` checks the `predict` half.
 
+**Secret values never reach the output.** `drift -f --show-values` is opt-in and hides every value of a `Secret`, annotations included. Schema errors quote the offending value, so errors about one object go through `drift.HideSecretValue`. Parser errors can quote a whole object that has no `kind`, so they go through `kube.DecodeError`.
+
 ## Testing
 
 `cmdOptions` in `pkg/cmd/options.go` has injectable functions (`resolve`, `resolveManifest`, `predict`, `diff`, `typeConverter`). Unit tests replace them and set `skipVersionCheck`, so `runExplain`, `runDrift`, `runDriftManifest` and `runPredict` need no cluster. The real client glue is covered only by the integration tests, where `TestCLI` runs the whole command tree against envtest.

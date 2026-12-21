@@ -50,6 +50,9 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 				}
 				return runDriftManifest(o, data, expectManager, includeStatus, streams)
 			}
+			if o.showValues {
+				return errors.New("--show-values needs -f: without a manifest there is no desired value to compare with")
+			}
 			if len(args) == 0 {
 				return fmt.Errorf("at least one resource (e.g. deploy/api) is required")
 			}
@@ -65,6 +68,7 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 	cmd.Flags().StringArrayVar(&o.ignore.Managers, "ignore-manager", nil, "Do not report fields owned by this manager (repeatable)")
 	cmd.Flags().StringArrayVar(&o.ignore.Paths, "ignore-path", nil, "Do not report this field; exact path as printed, e.g. .spec.replicas (repeatable)")
 	cmd.Flags().BoolVar(&includeStatus, "include-status", false, "Include the status subresource in the diff")
+	cmd.Flags().BoolVar(&o.showValues, "show-values", false, "With -f: show the desired and live value of each field. Secrets stay hidden, but values such as inline environment variables are printed")
 	o.addFilterFlags(cmd.Flags())
 	o.addAllowMissingFlag(cmd.Flags())
 	cmd.MarkFlagsMutuallyExclusive("filename", "selector")
@@ -113,7 +117,7 @@ func runDrift(o *cmdOptions, expectManager string, streams genericiooptions.IOSt
 
 func renderDriftTable(w io.Writer, noColor bool, ref string, findings []drift.Finding, warnings []string, expectManager string) error {
 	fmt.Fprintf(w, "# %s drift vs %s\n", ref, driftBaseline(expectManager))
-	if err := render.DriftTable(w, toRows(findings), noColor); err != nil {
+	if err := render.DriftTable(w, toRows(findings), noColor, false); err != nil {
 		return err
 	}
 	for _, warn := range warnings {
@@ -124,8 +128,8 @@ func renderDriftTable(w io.Writer, noColor bool, ref string, findings []drift.Fi
 
 func attributedCount(findings []drift.Finding) int {
 	n := 0
-	for _, f := range findings {
-		if f.Attributed {
+	for i := range findings {
+		if findings[i].Attributed {
 			n++
 		}
 	}
@@ -141,11 +145,13 @@ func driftBaseline(expect string) string {
 
 func toRows(findings []drift.Finding) []render.DriftRow {
 	rows := make([]render.DriftRow, 0, len(findings))
-	for _, f := range findings {
+	for i := range findings {
+		f := &findings[i]
 		rows = append(rows, render.DriftRow{
 			Path: f.Path, ExpectedManager: f.ExpectedManager,
 			Change:     string(f.Change),
 			Attributed: f.Attributed, ActualOwner: f.ActualOwner,
+			Desired: f.Desired, Live: f.Live, ValuesHidden: f.ValuesHidden,
 		})
 	}
 	return rows
@@ -183,7 +189,7 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 			continue
 		}
 		fmt.Fprintf(streams.Out, "# %s drift vs manifest (expect %s)\n", o.ref(t.live), driftBaseline(expectManager))
-		if err := render.DriftTable(streams.Out, toRows(findings), o.g.noColor); err != nil {
+		if err := render.DriftTable(streams.Out, toRows(findings), o.g.noColor, o.showValues); err != nil {
 			return err
 		}
 	}
@@ -203,7 +209,8 @@ func (o *cmdOptions) diffTarget(t manifestTarget, expectManager string, includeS
 	model := ownership.Build(mf)
 	managerOwned := drift.ManagerOwnedSet(mf, expectManager)
 
-	cmp, schemaUsed, err := o.diff(drift.Scrub(desired, includeStatus), drift.Scrub(live, includeStatus), managerOwned)
+	scrubbedDesired, scrubbedLive := drift.Scrub(desired, includeStatus), drift.Scrub(live, includeStatus)
+	cmp, schemaUsed, err := o.diff(scrubbedDesired, scrubbedLive, managerOwned)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -222,7 +229,13 @@ func (o *cmdOptions) diffTarget(t manifestTarget, expectManager string, includeS
 	if !schemaUsed {
 		warnings = append(warnings, fmt.Sprintf("no usable OpenAPI schema for %s; list-element drift reported at containing-list granularity and left unattributed", live.GetKind()))
 	}
-	for _, f := range findings {
+	if o.showValues {
+		for _, p := range drift.AddValues(findings, cmp, scrubbedDesired, scrubbedLive) {
+			warnings = append(warnings, fmt.Sprintf("could not read the value of %s", p))
+		}
+	}
+	for i := range findings {
+		f := &findings[i]
 		if !f.Attributed && schemaUsed && f.Change != drift.ChangeAdded {
 			warnings = append(warnings, fmt.Sprintf("changed field %s did not join a managedFields owner (possible path-rendering mismatch)", f.Path))
 		}
@@ -232,8 +245,8 @@ func (o *cmdOptions) diffTarget(t manifestTarget, expectManager string, includeS
 
 func conflictCount(findings []drift.Finding) int {
 	n := 0
-	for _, f := range findings {
-		if f.Conflict {
+	for i := range findings {
+		if findings[i].Conflict {
 			n++
 		}
 	}

@@ -30,6 +30,8 @@ pkg/drift/                  # drift detection: native mode + manifest mode
   manifest.go               #   manifest-attributed diff: typed.Compare, attribution,
   #                         #     conflict/self-change/addition/degraded classification,
   #                         #     server-defaulting suppression (scrub + Removed intersection)
+  values.go                 #   AddValues: desired and live value per finding (--show-values)
+  secret.go                 #   what counts as a Secret; keeps its values out of errors
 pkg/predict/                # Probe: non-forced SSA dry-run -> conflict set from the 409
 pkg/render/                 # table / json / yaml renderers + color gating
 test/integration/           # envtest end-to-end (build tag: integration)

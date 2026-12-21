@@ -82,7 +82,7 @@ func TestDriftTable_NoColorPlain(t *testing.T) {
 		{Path: ".spec.foo", ExpectedManager: "helm", Attributed: false, ActualOwner: nil},
 	}
 	var out bytes.Buffer
-	if err := DriftTable(&out, rows, true); err != nil {
+	if err := DriftTable(&out, rows, true, false); err != nil {
 		t.Fatal(err)
 	}
 	s := out.String()

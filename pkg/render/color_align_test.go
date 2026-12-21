@@ -37,7 +37,7 @@ func TestTables_ColorDoesNotShiftColumns(t *testing.T) {
 			return DriftTable(w, []DriftRow{
 				{Path: ".spec.template.spec.containers[name=\"api\"].resources.limits.memory", ExpectedManager: "helm", Attributed: true, ActualOwner: owner},
 				{Path: ".spec.foo", ExpectedManager: "helm"},
-			}, noColor)
+			}, noColor, false)
 		},
 		"predict": func(w io.Writer, noColor bool) error {
 			return PredictTable(w, []PredictRow{

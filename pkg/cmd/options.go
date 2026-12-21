@@ -62,6 +62,8 @@ type cmdOptions struct {
 	resolveManifest resolveManifestFunc
 	allowMissing    bool // objects that do not exist yet are a warning, not an error
 
+	showValues bool // drift -f only
+
 	typeConverter typeConverterFunc // explain only
 }
 

@@ -7,11 +7,13 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"k8s.io/cli-runtime/pkg/resource"
 	"sigs.k8s.io/structured-merge-diff/v7/fieldpath"
 	"sigs.k8s.io/structured-merge-diff/v7/typed"
 
+	"github.com/alexremn/kubectl-fieldlord/pkg/drift"
 	"github.com/alexremn/kubectl-fieldlord/pkg/predict"
 )
 
@@ -46,5 +48,58 @@ func TestTypeErrorsHideSecretValues(t *testing.T) {
 				t.Errorf("%s %s: value in error = %v: %v", command, kind, leaked, err)
 			}
 		}
+	}
+}
+
+// runShowValues diffs desired against live and returns the output in one format.
+func runShowValues(t *testing.T, output string, show bool, live, desired *unstructured.Unstructured) string {
+	t.Helper()
+	o := &cmdOptions{g: &globalOptions{output: output, noColor: true, skipVersionCheck: true}, resolve: fakeResolve(live), showValues: show}
+	tc := managedfields.NewDeducedTypeConverter()
+	o.diff = func(d, l *unstructured.Unstructured, owned *fieldpath.Set) (*typed.Comparison, bool, error) {
+		return drift.Diff(d, l, tc, owned)
+	}
+	data, err := desired.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, _, out, errOut := genericiooptions.NewTestIOStreams()
+	if err := runDriftManifest(o, data, "", false, streams); err != nil {
+		t.Fatal(err)
+	}
+	return out.String() + errOut.String()
+}
+
+func TestDriftManifest_ValuesAreOptInAndNeverFromASecret(t *testing.T) {
+	const liveValue, desiredValue = "bGl2ZQ==", "ZGVzaXJlZA=="
+	for _, kind := range []string{"Secret", "ConfigMap"} {
+		live := object(kind, "s", map[string]any{"data": map[string]any{"k": liveValue}})
+		desired := object(kind, "s", map[string]any{"data": map[string]any{"k": desiredValue}, "stringData": map[string]any{"n": desiredValue}})
+		for _, output := range []string{"table", "json", "yaml"} {
+			for _, show := range []bool{false, true} {
+				got := runShowValues(t, output, show, live, desired)
+				if !strings.Contains(got, ".data.k") {
+					t.Fatalf("%s %s: finding missing:\n%s", kind, output, got)
+				}
+				want := show && kind != "Secret"
+				for _, v := range []string{liveValue, desiredValue} {
+					if strings.Contains(got, v) != want {
+						t.Errorf("%s %s --show-values=%v: value %s shown=%v, want %v:\n%s", kind, output, show, v, !want, want, got)
+					}
+				}
+				if hidden := strings.Contains(strings.ToLower(got), "hidden"); hidden != (show && kind == "Secret") {
+					t.Errorf("%s %s --show-values=%v: hidden marker=%v:\n%s", kind, output, show, hidden, got)
+				}
+			}
+		}
+	}
+}
+
+func TestDrift_ShowValuesNeedsManifest(t *testing.T) {
+	streams, _, _, _ := genericiooptions.NewTestIOStreams()
+	root := NewRootCmd(streams)
+	root.SetArgs([]string{"drift", "deploy/api", "--show-values"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "--show-values needs -f") {
+		t.Errorf("got %v, want an error: ownership alone has no desired value to show", err)
 	}
 }

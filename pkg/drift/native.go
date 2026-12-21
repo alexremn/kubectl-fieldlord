@@ -29,6 +29,11 @@ type Finding struct {
 	Change          Change           `json:"change,omitempty"`
 	Conflict        bool             `json:"conflict,omitempty"`
 	Granularity     string           `json:"granularity,omitempty"`
+
+	// Set by AddValues. A side without the field is left out.
+	Desired      any  `json:"desired,omitempty"`
+	Live         any  `json:"live,omitempty"`
+	ValuesHidden bool `json:"valuesHidden,omitempty"`
 }
 
 // Native reports fields whose owner differs from the expected manager. Fields

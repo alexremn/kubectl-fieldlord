@@ -186,7 +186,7 @@ Compare a desired manifest against the live object and attribute every changed
 field to its owner in `managedFields`.
 
 ```
-kubectl fieldlord drift [<resource>] -f <manifest> [--expect-manager <name>] [--include-status] [--allow-missing] [--ignore-manager <name>]... [--ignore-path <path>]...
+kubectl fieldlord drift [<resource>] -f <manifest> [--expect-manager <name>] [--show-values] [--include-status] [--allow-missing] [--ignore-manager <name>]... [--ignore-path <path>]...
 ```
 
 `-f` accepts a file path or `-` for stdin. The diff is computed entirely offline
@@ -272,6 +272,24 @@ kubectl fieldlord drift deploy/api -f desired.yaml --expect-manager helm -o json
 
 `change`, `conflict`, and `granularity` are `omitempty` — they are absent in
 native drift output and only present in manifest mode.
+
+**`--show-values`** adds what each field is in the manifest and in the cluster: the
+columns `DESIRED` and `LIVE` in the table (long values are cut), and the full values
+as `desired` and `live` in JSON/YAML. A side that does not have the field shows
+`<none>`, or leaves out the key; a field that is there but null shows `null`.
+
+```
+FIELD           EXPECTED  ACTUAL-MANAGER  OPERATION  CHANGE    ATTRIBUTED  DESIRED  LIVE
+.spec.replicas  helm      kubectl-edit    Update     modified  true        2        5
+```
+
+It is off by default because the output often ends up in CI logs:
+
+- For a `Secret`, no value is ever shown, annotations included: the table shows
+  `<hidden>` and JSON/YAML has `"valuesHidden": true`.
+- Values anywhere else are printed as they are. If passwords or tokens are written
+  directly in environment variables, ConfigMaps or custom resources, do not use
+  this flag where others can read the log.
 
 **Exit codes for `drift -f`:**
 

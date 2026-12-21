@@ -1,10 +1,12 @@
 package render
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/alexremn/kubectl-fieldlord/pkg/ownership"
@@ -76,13 +78,20 @@ type DriftRow struct {
 	Change          string // manifest diff summary; blank for native-mode rows
 	Attributed      bool
 	ActualOwner     *ownership.Owner
+	Desired, Live   any
+	ValuesHidden    bool
 }
 
-// DriftTable writes drift findings as an aligned table.
-func DriftTable(w io.Writer, findings []DriftRow, noColor bool) error {
+// DriftTable writes drift findings as an aligned table, with the desired and live
+// values as last columns when showValues is set.
+func DriftTable(w io.Writer, findings []DriftRow, noColor, showValues bool) error {
 	on := useColor(noColor, isTerminal(w))
 	tb := &table{}
-	tb.row("FIELD", "EXPECTED", "ACTUAL-MANAGER", "OPERATION", "CHANGE", "ATTRIBUTED")
+	header := []string{"FIELD", "EXPECTED", "ACTUAL-MANAGER", "OPERATION", "CHANGE", "ATTRIBUTED"}
+	if showValues {
+		header = append(header, "DESIRED", "LIVE")
+	}
+	tb.row(header...)
 	for _, f := range findings {
 		mgr, op := "", ""
 		if f.ActualOwner != nil {
@@ -91,9 +100,49 @@ func DriftTable(w io.Writer, findings []DriftRow, noColor bool) error {
 				op += " (" + f.ActualOwner.Subresource + ")"
 			}
 		}
-		tb.row(f.Path, colorizeManager(f.ExpectedManager, on), mgr, op, f.Change, fmt.Sprint(f.Attributed))
+		row := []string{f.Path, colorizeManager(f.ExpectedManager, on), mgr, op, f.Change, fmt.Sprint(f.Attributed)}
+		if showValues {
+			row = append(row, valueCell(f.Desired, f.Change != "removed", f.ValuesHidden), valueCell(f.Live, f.Change != "added", f.ValuesHidden))
+		}
+		tb.row(row...)
 	}
 	return tb.write(w)
+}
+
+// maxValueWidth keeps table rows readable; JSON and YAML output has full values.
+const maxValueWidth = 60
+
+// valueCell renders a value as one line of JSON; exists is whether that side has the
+// field at all. Values come from the cluster, so characters a terminal could act on
+// are escaped.
+func valueCell(v any, exists, hidden bool) string {
+	switch {
+	case !exists:
+		return "<none>"
+	case hidden:
+		return "<hidden>"
+	case v == nil:
+		return "<unknown>" // a warning says that it could not be read
+	}
+	var js strings.Builder
+	enc := json.NewEncoder(&js)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "<unknown>"
+	}
+	text := []rune(strings.TrimSuffix(js.String(), "\n"))
+	if len(text) > maxValueWidth {
+		text = append(text[:maxValueWidth-1], '…')
+	}
+	var b strings.Builder
+	for _, r := range text {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "\\u%04x", r)
+		}
+	}
+	return b.String()
 }
 
 // PredictRow is one predicted clobber for table rendering.
