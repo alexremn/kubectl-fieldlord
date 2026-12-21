@@ -128,10 +128,10 @@ When querying multiple resources with `-o json` or `-o yaml`, the output is a to
 Flag fields owned by a manager other than the expected one.
 
 ```
-kubectl fieldlord drift <resource>... [--expect-manager <name>]
+kubectl fieldlord drift <resource>... [--expect-manager <name>] [--ignore-manager <name>]... [--ignore-path <path>]...
 ```
 
-Without `--expect-manager`, `drift` infers the primary applier: the `Apply`-operation manager that owns the most leaf fields (tie-break: most leaves → most-recent time → alphabetical name). Subresource fields (e.g. `status`, `scale`) are excluded from comparison against the main applier, so `drift` does not yet report `.spec.replicas` written by an HorizontalPodAutoscaler or `kubectl scale` through the `scale` subresource (planned for v0.3.0). An object with no `managedFields` is an error (exit `1`), not a clean result.
+Without `--expect-manager`, `drift` infers the primary applier: the `Apply`-operation manager that owns the most leaf fields (tie-break: most leaves → most-recent time → alphabetical name). Fields written through the `status` subresource are not compared with the main applier. An object with no `managedFields` is an error (exit `1`), not a clean result.
 
 **Example — inferred primary:**
 
@@ -143,6 +143,23 @@ kubectl fieldlord drift deploy/api
 
 ```bash
 kubectl fieldlord drift deploy/api --expect-manager helm
+```
+
+**Autoscaled workloads:** a HorizontalPodAutoscaler and `kubectl scale` write
+`.spec.replicas` through the `scale` subresource. `drift` reports that field with
+operation `Update (scale)` and exits `2`, unless the expected manager also owns it.
+If the autoscaler is meant to own it, say so with an ignore rule.
+
+**Ignore rules:** both flags also work with `drift -f`, can be repeated, and match exactly.
+
+- `--ignore-manager <name>` leaves out fields owned by that manager. A field that
+  another unexpected manager owns too is still reported.
+- `--ignore-path <path>` leaves out one field, written as `drift` prints it. Quote
+  paths with brackets for the shell: `--ignore-path '.spec.ports[port=80,protocol="TCP"].nodePort'`.
+
+```bash
+# The HPA controller runs inside kube-controller-manager.
+kubectl fieldlord drift deploy/api --ignore-manager kube-controller-manager
 ```
 
 **CI gate pattern:**
@@ -159,7 +176,7 @@ Compare a desired manifest against the live object and attribute every changed
 field to its owner in `managedFields`.
 
 ```
-kubectl fieldlord drift <resource> -f <manifest> [--expect-manager <name>] [--include-status]
+kubectl fieldlord drift <resource> -f <manifest> [--expect-manager <name>] [--include-status] [--ignore-manager <name>]... [--ignore-path <path>]...
 ```
 
 `-f` accepts a file path or `-` for stdin. Exactly one resource may be

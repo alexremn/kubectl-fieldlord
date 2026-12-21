@@ -167,7 +167,7 @@ func TestManifestDrift(t *testing.T) {
 
 		// Verify Manifest classification: image change should be attributed to "helm" (self-change).
 		model := ownership.Build(liveU.GetManagedFields())
-		findings := drift.Manifest(nil, modified, nil, model, "helm", schemaUsed)
+		findings := drift.Manifest(nil, modified, nil, model, "helm", drift.Ignore{}, schemaUsed)
 
 		var imageFinding *drift.Finding
 		for i := range findings {
@@ -241,7 +241,7 @@ func TestManifestDrift(t *testing.T) {
 		t.Logf("modified paths: %v", modified)
 
 		model := ownership.Build(liveU.GetManagedFields())
-		findings := drift.Manifest(nil, modified, nil, model, "helm", schemaUsed)
+		findings := drift.Manifest(nil, modified, nil, model, "helm", drift.Ignore{}, schemaUsed)
 
 		var replicasFinding *drift.Finding
 		for i := range findings {

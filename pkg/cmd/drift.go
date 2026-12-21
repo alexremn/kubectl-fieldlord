@@ -28,7 +28,7 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 	cmd := &cobra.Command{
 		Use:           "drift <resource>...",
 		Short:         "Attribute ownership drift to a fieldManager",
-		Example:       "  kubectl fieldlord drift deploy/api\n  kubectl fieldlord drift deploy/api --expect-manager helm",
+		Example:       "  kubectl fieldlord drift deploy/api\n  kubectl fieldlord drift deploy/api --expect-manager helm\n  kubectl fieldlord drift deploy/api --ignore-manager kube-controller-manager",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -60,6 +60,9 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 	}
 	cmd.Flags().StringVar(&expectManager, "expect-manager", "", "Manager expected to own fields; others are drift (default: inferred primary applier)")
 	cmd.Flags().StringVarP(&desiredPath, "filename", "f", "", "Desired manifest (YAML/JSON; - for stdin): manifest-attributed drift mode")
+	// StringArray, not StringSlice: list-map paths contain commas.
+	cmd.Flags().StringArrayVar(&o.ignore.Managers, "ignore-manager", nil, "Do not report fields owned by this manager (repeatable)")
+	cmd.Flags().StringArrayVar(&o.ignore.Paths, "ignore-path", nil, "Do not report this field; exact path as printed, e.g. .spec.replicas (repeatable)")
 	cmd.Flags().BoolVar(&includeStatus, "include-status", false, "Include the status subresource in the diff")
 	return cmd
 }
@@ -81,7 +84,7 @@ func runDrift(o *cmdOptions, expectManager string, streams genericiooptions.IOSt
 			continue
 		}
 		model := ownership.Build(u.GetManagedFields())
-		findings, err := drift.Native(model, expectManager)
+		findings, err := drift.Native(model, expectManager, o.ignore)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s/%s: %w", u.GetKind(), u.GetName(), err))
 			continue
@@ -189,7 +192,7 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 		return fmt.Errorf("diffing %s/%s: %w", live.GetKind(), live.GetName(), derr)
 	}
 	added, modified, removed := drift.CollectChanged(cmp)
-	findings := drift.Manifest(added, modified, removed, model, expectManager, schemaUsed)
+	findings := drift.Manifest(added, modified, removed, model, expectManager, o.ignore, schemaUsed)
 
 	warnings := append([]string{}, model.Warnings...)
 	// Removed fields are only reported when the expected manager owns them;

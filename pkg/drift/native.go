@@ -31,13 +31,13 @@ type Finding struct {
 	Granularity     string           `json:"granularity,omitempty"`
 }
 
-// Native reports main-resource fields whose owner differs from the expected
-// manager. Subresource-scoped fields (status/scale) are excluded from comparison
-// against the main applier. If expectManager is empty, the primary applier is
+// Native reports fields whose owner differs from the expected manager. Fields
+// written through the scale subresource count; other subresources (status) are not
+// compared with the main applier. If expectManager is empty, the primary applier is
 // inferred: the Apply-operation manager owning the most leaf fields (tie-break:
 // most leaves, then most-recent Time, then lexicographic name). Errors if no
 // Apply manager exists and none was supplied.
-func Native(m ownership.Model, expectManager string) ([]Finding, error) {
+func Native(m ownership.Model, expectManager string, ignore Ignore) ([]Finding, error) {
 	if len(m.Paths) == 0 {
 		return nil, fmt.Errorf("no field ownership recorded (managedFields empty or undecodable); nothing to compare")
 	}
@@ -52,14 +52,15 @@ func Native(m ownership.Model, expectManager string) ([]Finding, error) {
 
 	var findings []Finding
 	for _, p := range m.Paths {
-		mainOwners := mainResourceOwners(p)
-		if len(mainOwners) == 0 {
-			continue // subresource-only field: not compared against the main baseline
-		}
-		if ownersContain(mainOwners, expected) {
+		owners := comparedOwners(p)
+		if ignore.hasPath(p.Path) || expectedOwner(owners, expected) != nil {
 			continue
 		}
-		actual := mainOwners[0]
+		owners = ignore.dropManagers(owners)
+		if len(owners) == 0 {
+			continue // status-only field, or every owner is ignored
+		}
+		actual := owners[0]
 		findings = append(findings, Finding{
 			Path:            p.Path,
 			ExpectedManager: expected,
@@ -71,23 +72,32 @@ func Native(m ownership.Model, expectManager string) ([]Finding, error) {
 	return findings, nil
 }
 
-func mainResourceOwners(p ownership.OwnedPath) []ownership.Owner {
+// scaleSubresource is how autoscalers and `kubectl scale` write a workload's
+// .spec.replicas, a field the main applier can own too.
+const scaleSubresource = "scale"
+
+// comparedOwners returns the owners that compete with the main applier: writers of
+// the main resource and of the scale subresource.
+func comparedOwners(p ownership.OwnedPath) []ownership.Owner {
 	var out []ownership.Owner
 	for _, o := range p.Owners {
-		if o.Subresource == "" {
+		if o.Subresource == "" || o.Subresource == scaleSubresource {
 			out = append(out, o)
 		}
 	}
 	return out
 }
 
-func ownersContain(owners []ownership.Owner, mgr string) bool {
+// expectedOwner returns mgr's main-resource entry, or nil. A scale write under the
+// same name is a separate manager to the apiserver (`kubectl scale` and
+// `kubectl apply --server-side` are both "kubectl"), so it does not count.
+func expectedOwner(owners []ownership.Owner, mgr string) *ownership.Owner {
 	for _, o := range owners {
-		if o.Manager == mgr {
-			return true
+		if o.Manager == mgr && o.Subresource == "" {
+			return &o
 		}
 	}
-	return false
+	return nil
 }
 
 func inferPrimary(m ownership.Model) (string, bool) {

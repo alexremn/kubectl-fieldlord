@@ -1,6 +1,7 @@
 # ADR-0002: Drift default is managedFields-native; primary-applier inference
 
-- **Status:** Accepted
+- **Status:** Accepted; subresource scoping of `scale` superseded by
+  [ADR-0004](0004-scale-writes-are-drift.md)
 - **Date:** 2026-06-14
 
 ## Context

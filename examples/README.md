@@ -66,9 +66,10 @@ If `.spec.replicas` is listed (exit code 2), you have reproduced the fight.
   subresource.
 - `kubectl fieldlord predict` lists `.spec.replicas` with that owner: `demo`'s
   next apply would conflict on it.
-- `kubectl fieldlord drift --expect-manager demo` does not flag `.spec.replicas`
-  yet, because fields owned only through a subresource are not compared with the
-  main applier. That is planned for v0.3.0.
+- `kubectl fieldlord drift deploy/replicas-fight --expect-manager demo` flags
+  `.spec.replicas` with operation `Update (scale)` and exits `2`. If the HPA is
+  meant to own replicas, add `--ignore-manager kube-controller-manager`, and drop
+  `replicas` from the Deployment manifest to end the fight.
 
 ### Cleanup
 

@@ -9,11 +9,17 @@ import (
 // Manifest classifies changed leaf paths from a desired-vs-live diff. expectManager
 // "" => nothing is a Conflict (manifest mode never infers a baseline). schemaUsed=false
 // marks paths absent from the model as degraded list-granularity (unattributed).
-func Manifest(added, modified, removed []string, model ownership.Model, expectManager string, schemaUsed bool) []Finding {
+// Findings matched by ignore are left out.
+func Manifest(added, modified, removed []string, model ownership.Model, expectManager string, ignore Ignore, schemaUsed bool) []Finding {
 	var findings []Finding
 	add := func(paths []string, change Change) {
 		for _, p := range paths {
-			findings = append(findings, classify(p, change, model, expectManager, schemaUsed))
+			if ignore.hasPath(p) {
+				continue
+			}
+			if f, ok := classify(p, change, model, expectManager, ignore, schemaUsed); ok {
+				findings = append(findings, f)
+			}
 		}
 	}
 	add(added, ChangeAdded)
@@ -28,23 +34,28 @@ func Manifest(added, modified, removed []string, model ownership.Model, expectMa
 	return findings
 }
 
-func classify(path string, change Change, model ownership.Model, expectManager string, schemaUsed bool) Finding {
-	f := Finding{Path: path, Change: change, ExpectedManager: expectManager}
-	owners := mainOwnersOfPath(model, path)
+// classify returns ok=false when every manager the change is attributed to is ignored.
+func classify(path string, change Change, model ownership.Model, expectManager string, ignore Ignore, schemaUsed bool) (f Finding, ok bool) {
+	f = Finding{Path: path, Change: change, ExpectedManager: expectManager}
+	owners := comparedOwnersOfPath(model, path)
 	if len(owners) == 0 {
 		if !schemaUsed {
 			f.Granularity = "list" // coarse path that cannot join managedFields
 		}
-		return f
+		return f, true
 	}
 	f.Attributed = true
 	// Prefer the expected manager when it (co-)owns the path: a field the expected
 	// manager owns, even jointly with others, is a self-change — not a conflict.
 	if expectManager != "" {
-		if o := findOwner(owners, expectManager); o != nil {
+		if o := expectedOwner(owners, expectManager); o != nil {
 			f.ActualOwner = o
-			return f
+			return f, true
 		}
+	}
+	owners = ignore.dropManagers(owners)
+	if len(owners) == 0 {
+		return f, false
 	}
 	o := owners[0]
 	f.ActualOwner = &o
@@ -52,31 +63,13 @@ func classify(path string, change Change, model ownership.Model, expectManager s
 	if change != ChangeAdded && expectManager != "" {
 		f.Conflict = true
 	}
-	return f
+	return f, true
 }
 
-// mainOwnersOfPath returns the main-resource (Subresource=="") owners of path.
-func mainOwnersOfPath(model ownership.Model, path string) []ownership.Owner {
+func comparedOwnersOfPath(model ownership.Model, path string) []ownership.Owner {
 	for _, p := range model.Paths {
-		if p.Path != path {
-			continue
-		}
-		var out []ownership.Owner
-		for _, o := range p.Owners {
-			if o.Subresource == "" {
-				out = append(out, o)
-			}
-		}
-		return out
-	}
-	return nil
-}
-
-func findOwner(owners []ownership.Owner, manager string) *ownership.Owner {
-	for _, o := range owners {
-		if o.Manager == manager {
-			oo := o
-			return &oo
+		if p.Path == path {
+			return comparedOwners(p)
 		}
 	}
 	return nil

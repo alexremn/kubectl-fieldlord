@@ -15,7 +15,7 @@ func TestNative_ExpectManager_FlagsForeignFields(t *testing.T) {
 		{Path: ".spec.template", Owners: []ownership.Owner{own("helm", ownership.OperationApply, "", "")}},
 		{Path: ".spec.replicas", Owners: []ownership.Owner{own("hpa", ownership.OperationUpdate, "", "")}},
 	}}
-	findings, err := Native(m, "helm")
+	findings, err := Native(m, "helm", Ignore{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestNative_SubresourceFieldsNotDrift(t *testing.T) {
 		{Path: ".spec.replicas", Owners: []ownership.Owner{own("helm", ownership.OperationApply, "", "")}},
 		{Path: ".status.readyReplicas", Owners: []ownership.Owner{own("kubelet", ownership.OperationUpdate, "status", "")}},
 	}}
-	findings, err := Native(m, "helm")
+	findings, err := Native(m, "helm", Ignore{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestNative_NoApplyManager_Errors(t *testing.T) {
 	m := ownership.Model{Paths: []ownership.OwnedPath{
 		{Path: ".spec.replicas", Owners: []ownership.Owner{own("hpa", ownership.OperationUpdate, "", "")}},
 	}}
-	if _, err := Native(m, ""); err == nil {
+	if _, err := Native(m, "", Ignore{}); err == nil {
 		t.Errorf("expected error when no Apply manager exists and --expect-manager is unset")
 	}
 }

@@ -55,7 +55,7 @@ Add `-run TestCLI/explain_json` to the last line for one integration test. Run t
 - `drift -f`: local `live.Compare(desired)` using the cluster's OpenAPI v3 schema. Only the *Removed* set is intersected with the fields the expected manager owns, to hide apiserver defaults; doing the same to *Modified* would hide real conflicts. Without a schema it falls back to list granularity, labelled as such. It never infers a manager (ADR-0003).
 - `predict`: a server-side apply with `DryRun: All` and `Force: false`, reading the conflicts out of the 409.
 
-Fields owned only through a subresource (`status`, `scale`) are never compared with the main applier.
+Fields owned only through the `status` subresource are never compared with the main applier. `scale` writers are compared, and never count as the expected manager even under the same name (ADR-0004).
 
 **No false all-clear.** When a result is uncertain, return an error or a warning, not an empty finding set. For example, `predict` treats a 409 without field-manager causes as an error, because the apply would fail.
 

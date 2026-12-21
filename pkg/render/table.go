@@ -87,6 +87,9 @@ func DriftTable(w io.Writer, findings []DriftRow, noColor bool) error {
 		mgr, op := "", ""
 		if f.ActualOwner != nil {
 			mgr, op = colorizeManager(f.ActualOwner.Manager, on), string(f.ActualOwner.Operation)
+			if f.ActualOwner.Subresource != "" {
+				op += " (" + f.ActualOwner.Subresource + ")"
+			}
 		}
 		tb.row(f.Path, colorizeManager(f.ExpectedManager, on), mgr, op, f.Change, fmt.Sprint(f.Attributed))
 	}

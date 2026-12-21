@@ -11,6 +11,7 @@ import (
 	"sigs.k8s.io/structured-merge-diff/v7/fieldpath"
 	"sigs.k8s.io/structured-merge-diff/v7/typed"
 
+	"github.com/alexremn/kubectl-fieldlord/pkg/drift"
 	"github.com/alexremn/kubectl-fieldlord/pkg/ownership"
 	"github.com/alexremn/kubectl-fieldlord/pkg/predict"
 	"github.com/alexremn/kubectl-fieldlord/pkg/render"
@@ -38,6 +39,7 @@ type cmdOptions struct {
 	resolve     resolveFunc
 	predict     predictFunc
 	diff        diffFunc
+	ignore      drift.Ignore // drift only
 }
 
 // predictFinding is the spec §9 predict envelope finding.

@@ -185,6 +185,53 @@ func TestCLI(t *testing.T) {
 		}
 	})
 
+	// An autoscaler or `kubectl scale` writes replicas through the scale
+	// subresource. "kubectl" covers an applier and a scaler of the same name.
+	for _, c := range []struct{ applier, scaler string }{
+		{"helm", "kube-controller-manager"},
+		{"kubectl", "kubectl"},
+	} {
+		t.Run("scale_write_by_"+c.scaler, func(t *testing.T) {
+			name := "cli-scaled-" + c.applier
+			applyDeploymentSSA(t.Context(), t, depRI, deploymentManifest(name, "default", "nginx:1", 2), c.applier)
+			if _, err := depRI.Patch(t.Context(), name, types.MergePatchType, []byte(`{"spec":{"replicas":5}}`),
+				metav1.PatchOptions{FieldManager: c.scaler}, "scale"); err != nil {
+				t.Fatalf("scale as %s: %v", c.scaler, err)
+			}
+			full := writeManifest(t, dir, name+".json", deploymentManifest(name, "default", "nginx:1", 2))
+			noReplicas := writeManifest(t, dir, name+"-none.json", deploymentManifest(name, "default", "nginx:1", 0))
+			target, fromFile := "deploy/"+name, []string{"-f", full, "--expect-manager", c.applier}
+
+			for _, args := range [][]string{nil, fromFile} {
+				out, stderr, code := run(append([]string{"drift", target, "-o", "json"}, args...)...)
+				if code != 2 {
+					t.Fatalf("drift %v: exit %d, want 2\nstdout: %s\nstderr: %s", args, code, out, stderr)
+				}
+				var env struct {
+					Findings []drift.Finding `json:"findings"`
+				}
+				decode(t, out, &env)
+				if len(env.Findings) != 1 || env.Findings[0].Path != ".spec.replicas" || env.Findings[0].ActualOwner == nil ||
+					env.Findings[0].ActualOwner.Manager != c.scaler || env.Findings[0].ActualOwner.Subresource != "scale" {
+					t.Errorf("drift %v: findings = %+v, want only .spec.replicas written by %s through scale", args, env.Findings, c.scaler)
+				}
+				if strings.Contains(stderr, "did not join") {
+					t.Errorf("drift %v: scale owner was not attributed: %s", args, stderr)
+				}
+				for _, rule := range [][]string{{"--ignore-manager", c.scaler}, {"--ignore-path", ".spec.replicas"}} {
+					out, stderr, code := run(slices.Concat([]string{"drift", target}, args, rule)...)
+					if code != 0 {
+						t.Errorf("drift %v %v: exit %d, want 0\nstdout: %s\nstderr: %s", args, rule, code, out, stderr)
+					}
+				}
+			}
+			// A manifest that leaves replicas to the autoscaler has nothing to report.
+			if out, stderr, code := run("drift", target, "-f", noReplicas, "--expect-manager", c.applier); code != 0 {
+				t.Errorf("manifest without replicas: exit %d, want 0\nstdout: %s\nstderr: %s", code, out, stderr)
+			}
+		})
+	}
+
 	t.Run("missing_resource_exit_one", func(t *testing.T) {
 		_, _, code := run("explain", "deploy/does-not-exist")
 		if code != 1 {

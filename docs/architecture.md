@@ -23,6 +23,8 @@ pkg/ownership/              # FieldsV1 decode (structured-merge-diff) + ownershi
 pkg/drift/                  # drift detection: native mode + manifest mode
   typeconv.go               #   TypeConverter: OpenAPI v3 (schema-aware, merge-key paths)
   #                         #     degrades to deduced converter when no schema available
+  native.go                 #   native mode: owners compared with the expected manager
+  ignore.go                 #   Ignore: --ignore-manager / --ignore-path opt-outs
   manifest.go               #   manifest-attributed diff: typed.Compare, attribution,
   #                         #     conflict/self-change/addition/degraded classification,
   #                         #     server-defaulting suppression (scrub + Removed intersection)
