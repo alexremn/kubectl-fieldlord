@@ -10,8 +10,30 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  # go-licenses is third-party code run with `go run`, so it gets a job without
+  # write access or secrets; only its report goes on to the release job.
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27'
+          check-latest: true
+          cache: false
+      - name: Generate third-party licenses
+        run: make third-party-licenses
+      - uses: actions/upload-artifact@v7
+        with:
+          name: third-party-licenses
+          path: THIRD_PARTY_LICENSES
+          if-no-files-found: error
+          retention-days: 1
+
   release:
-    needs: ci
+    needs: [ci, licenses]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -27,8 +49,21 @@ jobs:
           # Ship with the newest 1.27.x patch (stdlib security fixes), not
           # whatever version the runner happens to cache.
           check-latest: true
-      - name: Generate third-party licenses
-        run: make third-party-licenses
+          # Build from a clean cache: other jobs, including CI's go-licenses run,
+          # can write the shared one.
+          cache: false
+      # Take only the one file: unpacked in place, the artifact could replace any
+      # file in this checkout.
+      - uses: actions/download-artifact@v8
+        with:
+          name: third-party-licenses
+          path: ${{ runner.temp }}/licenses
+      - name: Import the license report
+        run: |
+          f="$RUNNER_TEMP/licenses/THIRD_PARTY_LICENSES"
+          test -f "$f"
+          test ! -L "$f"
+          cp -- "$f" THIRD_PARTY_LICENSES
       - uses: sigstore/cosign-installer@v4.1.4
       - uses: anchore/sbom-action/download-syft@v0.24.4
       - uses: goreleaser/goreleaser-action@v7
