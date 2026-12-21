@@ -11,6 +11,8 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/cli-runtime/pkg/resource"
 	"sigs.k8s.io/yaml"
+
+	"github.com/alexremn/kubectl-fieldlord/pkg/kube"
 )
 
 // manifestTarget is one object to compare with its desired state.
@@ -95,11 +97,11 @@ func singleDocument(data []byte) (doc []byte, obj map[string]any, err error) {
 			break
 		}
 		if rerr != nil {
-			return nil, nil, fmt.Errorf("reading desired manifest: %w", rerr)
+			return nil, nil, fmt.Errorf("reading desired manifest: %w", kube.DecodeError(rerr))
 		}
 		var m map[string]any
 		if uerr := yaml.Unmarshal(d, &m); uerr != nil {
-			return nil, nil, fmt.Errorf("decoding desired manifest: %w", uerr)
+			return nil, nil, fmt.Errorf("decoding desired manifest: %w", kube.DecodeError(uerr))
 		}
 		if m == nil {
 			continue

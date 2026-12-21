@@ -60,7 +60,7 @@ func ResolveManifest(getter resource.RESTClientGetter, namespace string, data []
 	if err == nil && len(infos) == 0 {
 		return nil, nil, errors.New("desired manifest is empty")
 	}
-	errs := []error{err}
+	errs := []error{hideDecodeErrors(err)}
 	for _, info := range infos {
 		desired, ok := info.Object.(*unstructured.Unstructured)
 		if !ok {
