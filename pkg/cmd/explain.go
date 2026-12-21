@@ -7,9 +7,12 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
+	"sigs.k8s.io/structured-merge-diff/v7/typed"
 
+	"github.com/alexremn/kubectl-fieldlord/pkg/drift"
 	"github.com/alexremn/kubectl-fieldlord/pkg/kube"
 	"github.com/alexremn/kubectl-fieldlord/pkg/ownership"
 	"github.com/alexremn/kubectl-fieldlord/pkg/render"
@@ -21,6 +24,13 @@ func schemaGVK(g, v, k string) schema.GroupVersionKind {
 
 func newExplainCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams genericiooptions.IOStreams) *cobra.Command {
 	o := &cmdOptions{configFlags: cf, g: g, resolve: kube.Resolve}
+	o.typeConverter = func(gvs []schema.GroupVersion) (managedfields.TypeConverter, error) {
+		disco, err := cf.ToDiscoveryClient()
+		if err != nil {
+			return nil, err
+		}
+		return drift.BuildTypeConverter(disco, gvs...)
+	}
 	return &cobra.Command{
 		Use:           "explain <resource>...",
 		Aliases:       []string{"own", "who"},
@@ -50,6 +60,16 @@ func runExplain(o *cmdOptions, streams genericiooptions.IOStreams) error {
 	if resolveErr != nil && len(infos) == 0 {
 		return resolveErr
 	}
+	// Only json/yaml show atomic, so the table needs no schema.
+	var tc managedfields.TypeConverter
+	var tcErr error
+	if o.g.output != "table" && len(infos) > 0 {
+		gvs := make([]schema.GroupVersion, 0, len(infos))
+		for _, info := range infos {
+			gvs = append(gvs, info.Object.GetObjectKind().GroupVersionKind().GroupVersion())
+		}
+		tc, tcErr = o.typeConverter(gvs)
+	}
 	envs := []render.Envelope{}
 	for _, info := range infos {
 		u, ok := info.Object.(*unstructured.Unstructured)
@@ -63,6 +83,9 @@ func runExplain(o *cmdOptions, streams genericiooptions.IOStreams) error {
 			}
 			continue
 		}
+		if err := markAtomic(&model, u, tc, tcErr); err != nil {
+			model.Warnings = append(model.Warnings, fmt.Sprintf("no usable OpenAPI schema for %s, so atomic lists and maps are not marked: %v", u.GetKind(), err))
+		}
 		envs = append(envs, explainEnvelope(u, model, server, tier))
 	}
 	if o.g.output != "table" {
@@ -71,6 +94,18 @@ func runExplain(o *cmdOptions, streams genericiooptions.IOStreams) error {
 		}
 	}
 	return resolveErr // objects that were found are shown; the missing ones still fail
+}
+
+func markAtomic(m *ownership.Model, u *unstructured.Unstructured, tc managedfields.TypeConverter, tcErr error) error {
+	if tcErr != nil {
+		return tcErr
+	}
+	tv, err := tc.ObjectToTyped(u, typed.AllowDuplicates)
+	if err != nil {
+		return err
+	}
+	m.MarkAtomic(tv.Schema(), tv.TypeRef())
+	return nil
 }
 
 // renderEnvelopes writes a top-level array, or the bare object when exactly one

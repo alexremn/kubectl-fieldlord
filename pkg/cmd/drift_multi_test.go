@@ -133,7 +133,7 @@ func TestRunExplain_EmptyListJSONIsEmptyArray(t *testing.T) {
 func TestRunExplain_RendersFoundObjectsWhenSomeAreMissing(t *testing.T) {
 	streams, _, out, _ := genericiooptions.NewTestIOStreams()
 	notFound := errors.New(`deployments.apps "gone" not found`)
-	o := &cmdOptions{g: &globalOptions{output: "json", skipVersionCheck: true}, resolve: partialResolve(notFound, deploy("b", replicasMF("hpa")))}
+	o := &cmdOptions{g: &globalOptions{output: "json", skipVersionCheck: true}, resolve: partialResolve(notFound, deploy("b", replicasMF("hpa"))), typeConverter: deducedConverter}
 	err := runExplain(o, streams)
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("want the not-found error, got %v", err)
@@ -166,7 +166,7 @@ func TestRunDrift_SeveralObjectsStayAnArrayWhenOneFails(t *testing.T) {
 
 func TestRunExplain_FoundObjectStaysInAnArrayWhenOthersAreMissing(t *testing.T) {
 	streams, _, out, _ := genericiooptions.NewTestIOStreams()
-	o := &cmdOptions{g: &globalOptions{output: "json", skipVersionCheck: true}, resolve: partialResolve(errors.New("not found"), deploy("b", replicasMF("hpa")))}
+	o := &cmdOptions{g: &globalOptions{output: "json", skipVersionCheck: true}, resolve: partialResolve(errors.New("not found"), deploy("b", replicasMF("hpa"))), typeConverter: deducedConverter}
 	_ = runExplain(o, streams)
 	var envs []map[string]any
 	if err := json.Unmarshal(out.Bytes(), &envs); err != nil || len(envs) != 1 {

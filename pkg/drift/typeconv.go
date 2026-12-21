@@ -7,6 +7,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/client-go/discovery"
 	openapiclient "k8s.io/client-go/openapi"
@@ -16,9 +17,39 @@ import (
 )
 
 // BuildTypeConverter returns a schema-backed converter covering built-ins + any
-// CRD publishing an OpenAPI v3 schema. Build ONCE per invocation and reuse.
-func BuildTypeConverter(disco discovery.DiscoveryInterface) (managedfields.TypeConverter, error) {
-	return openapiclient.NewTypeConverter(cached.NewClient(disco.OpenAPIV3()), false)
+// CRD publishing an OpenAPI v3 schema. Build ONCE per invocation and reuse. With
+// gvs, only the schemas of those group-versions are downloaded.
+func BuildTypeConverter(disco discovery.DiscoveryInterface, gvs ...schema.GroupVersion) (managedfields.TypeConverter, error) {
+	client := cached.NewClient(disco.OpenAPIV3())
+	if len(gvs) > 0 {
+		client = onlyGroupVersions{client, gvs}
+	}
+	return openapiclient.NewTypeConverter(client, false)
+}
+
+// onlyGroupVersions narrows an OpenAPI client to some group-versions; each
+// group-version's document is self-contained.
+type onlyGroupVersions struct {
+	openapiclient.Client
+	gvs []schema.GroupVersion
+}
+
+func (c onlyGroupVersions) Paths() (map[string]openapiclient.GroupVersion, error) {
+	all, err := c.Client.Paths()
+	if err != nil {
+		return nil, err
+	}
+	kept := map[string]openapiclient.GroupVersion{}
+	for _, gv := range c.gvs {
+		key := "apis/" + gv.String()
+		if gv.Group == "" {
+			key = "api/" + gv.Version
+		}
+		if p, ok := all[key]; ok {
+			kept[key] = p
+		}
+	}
+	return kept, nil
 }
 
 func getTypedValue(obj *unstructured.Unstructured, tc managedfields.TypeConverter) (*typed.TypedValue, bool, error) {

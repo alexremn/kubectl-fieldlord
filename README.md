@@ -121,6 +121,8 @@ kubectl fieldlord explain deploy/api -o json
 }
 ```
 
+`atomic` is `true` when the field is a list or map that Server-Side Apply treats as one value (e.g. container `args`), so one manager owns all of it. It comes from the cluster's OpenAPI schema. Without a usable schema, `explain` adds a warning and marks only elements of index-keyed lists. Fields the schema leaves untyped stay `false`.
+
 When querying multiple resources with `-o json` or `-o yaml`, the output is a top-level array of envelopes (`[]` when nothing matches). If some of the requested objects cannot be fetched or checked, the others are still shown (as an array) and the command exits `1`; if none could be checked, nothing is printed.
 
 ### `drift` — attribute ownership drift

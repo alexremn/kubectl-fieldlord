@@ -11,7 +11,7 @@ import (
 // decodeEntry parses one managedFields entry into its Owner and the set of leaf
 // field paths it claims. Returns soft warnings (e.g. an entry that decoded to no
 // paths) rather than failing — forward-compatibility over strictness.
-func decodeEntry(e metav1.ManagedFieldsEntry) (owner Owner, paths, warnings []string, err error) {
+func decodeEntry(e metav1.ManagedFieldsEntry) (owner Owner, paths []fieldpath.Path, warnings []string, err error) {
 	owner = Owner{
 		Manager:     e.Manager,
 		Operation:   Operation(e.Operation),
@@ -40,7 +40,7 @@ func decodeEntry(e metav1.ManagedFieldsEntry) (owner Owner, paths, warnings []st
 	}
 
 	set.Leaves().Iterate(func(p fieldpath.Path) {
-		paths = append(paths, p.String()) // String() copies; safe to retain
+		paths = append(paths, p.Copy()) // Iterate reuses p
 	})
 
 	if len(paths) == 0 {

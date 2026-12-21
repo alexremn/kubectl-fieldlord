@@ -33,14 +33,18 @@ func TestDecodeEntry_LeafPaths(t *testing.T) {
 	if len(warnings) != 0 {
 		t.Errorf("unexpected warnings: %v", warnings)
 	}
-	sort.Strings(paths)
+	got := make([]string, 0, len(paths))
+	for _, p := range paths {
+		got = append(got, p.String())
+	}
+	sort.Strings(got)
 	want := []string{
 		`.spec.finalizers[="keep"]`,
 		".spec.replicas",
 		`.spec.template.spec.containers[name="app"].image`,
 	}
-	if !reflect.DeepEqual(paths, want) {
-		t.Errorf("paths = %#v, want %#v", paths, want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("paths = %#v, want %#v", got, want)
 	}
 }
 

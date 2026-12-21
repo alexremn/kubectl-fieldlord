@@ -20,6 +20,7 @@ pkg/ownership/              # FieldsV1 decode (structured-merge-diff) + ownershi
   model.go                  #   Owner, OwnedPath, Model
   decode.go                 #   decodeEntry: one managedFields entry -> leaf paths
   build.go                  #   Build: aggregate entries -> sorted Model + inverted index
+  atomic.go                 #   MarkAtomic: atomic lists/maps from the object's schema (explain -o json|yaml)
 pkg/drift/                  # drift detection: native mode + manifest mode
   typeconv.go               #   TypeConverter: OpenAPI v3 (schema-aware, merge-key paths)
   #                         #     degrades to deduced converter when no schema available

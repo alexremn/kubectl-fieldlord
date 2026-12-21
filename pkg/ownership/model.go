@@ -1,6 +1,8 @@
 // Package ownership decodes Kubernetes managedFields into a per-field ownership model.
 package ownership
 
+import "sigs.k8s.io/structured-merge-diff/v7/fieldpath"
+
 // Operation is the managedFields operation: Apply or Update.
 type Operation string
 
@@ -25,6 +27,8 @@ type OwnedPath struct {
 	Atomic     bool    `json:"atomic"`
 	MultiOwner bool    `json:"multiOwner"`
 	Owners     []Owner `json:"owners"`
+
+	elements fieldpath.Path // Path, unrendered: what MarkAtomic follows through a schema
 }
 
 // Model is the ownership view of a single object.

@@ -110,6 +110,48 @@ func TestCLI(t *testing.T) {
 		}
 	})
 
+	t.Run("explain_marks_atomic_from_schema", func(t *testing.T) {
+		m := deploymentManifest("cli-atomic", "default", "nginx:1", 1)
+		c := m["spec"].(map[string]interface{})["template"].(map[string]interface{})["spec"].(map[string]interface{})["containers"].([]interface{})[0].(map[string]interface{})
+		c["args"] = []interface{}{"-v"}
+		applyDeploymentSSA(t.Context(), t, depRI, m, "helm")
+		// Two API groups, one of them core ("api/v1").
+		out, stderr, code := run("explain", "deploy/cli-atomic", "namespace/default", "-o", "json")
+		if code != 0 {
+			t.Fatalf("exit %d, want 0\nstdout: %s\nstderr: %s", code, out, stderr)
+		}
+		var envs []struct {
+			Findings []ownership.OwnedPath `json:"findings"`
+			Warnings []string              `json:"warnings"`
+		}
+		decode(t, out, &envs)
+		if len(envs) != 2 {
+			t.Fatalf("got %d envelopes, want 2", len(envs))
+		}
+		for _, env := range envs {
+			if len(env.Warnings) != 0 {
+				t.Errorf("schema was not used: %v", env.Warnings)
+			}
+		}
+		want := map[string]bool{
+			`.spec.template.spec.containers[name="app"].args`:  true,
+			`.spec.template.spec.containers[name="app"].image`: false,
+			".spec.selector": true, // x-kubernetes-map-type: atomic
+			".spec.replicas": false,
+		}
+		for _, p := range envs[0].Findings {
+			if w, ok := want[p.Path]; ok {
+				if p.Atomic != w {
+					t.Errorf("%s: atomic = %v, want %v", p.Path, p.Atomic, w)
+				}
+				delete(want, p.Path)
+			}
+		}
+		if len(want) != 0 {
+			t.Errorf("paths not reported: %v", want)
+		}
+	})
+
 	t.Run("drift_native_exit_two", func(t *testing.T) {
 		out, _, code := run("drift", "deploy/cli-api", "--expect-manager", "helm", "-o", "json")
 		if code != 2 {

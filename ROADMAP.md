@@ -46,14 +46,21 @@ Fixes:
   applied with client-side `kubectl apply`; the best-effort tier (1.18–1.21)
   now warns as documented.
 
-## v0.3.0
+## v0.3.0: scale writes, ignore rules
 
-- `drift` reports `.spec.replicas` written through the `scale` subresource
-  (HorizontalPodAutoscaler, `kubectl scale`) and exits `2` by default.
-- Ignore rules, by manager or path, so autoscaled workloads can opt out.
+Scripts may need updating for:
+
+- `drift` and `drift -f` report `.spec.replicas` changed through the `scale`
+  subresource (HorizontalPodAutoscaler, `kubectl scale`) and exit `2`. See
+  [ADR-0004](docs/adr/0004-scale-writes-are-drift.md).
+- `atomic` in `explain` JSON/YAML follows the OpenAPI schema, so fields such as
+  `.args` are now `true`.
+- Building from source needs Go 1.27.
+
+New:
+
+- `--ignore-manager` and `--ignore-path` for `drift` and `drift -f`.
 - Kubernetes 0.38 libraries (structured-merge-diff v7).
-- `atomic` in `explain` output from the OpenAPI schema. Today it is set only for
-  positional list elements, so atomic fields such as `.args` show `false`.
 
 ## v0.4.0
 

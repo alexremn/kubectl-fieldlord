@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/structured-merge-diff/v7/fieldpath"
 )
 
 // Build constructs the ownership Model from an object's managedFields entries.
@@ -16,6 +17,7 @@ func Build(entries []metav1.ManagedFieldsEntry) Model {
 		m.Warnings = append(m.Warnings, "object has no managedFields (stripped, or written before Kubernetes 1.18); ownership is unknown")
 	}
 	byPath := map[string][]Owner{}
+	elements := map[string]fieldpath.Path{}
 
 	for _, e := range entries {
 		owner, paths, warnings, err := decodeEntry(e)
@@ -24,8 +26,10 @@ func Build(entries []metav1.ManagedFieldsEntry) Model {
 			continue
 		}
 		m.Warnings = append(m.Warnings, warnings...)
-		for _, p := range paths {
+		for _, fp := range paths {
+			p := fp.String()
 			byPath[p] = appendOwnerUnique(byPath[p], owner)
+			elements[p] = fp
 		}
 	}
 
@@ -37,6 +41,7 @@ func Build(entries []metav1.ManagedFieldsEntry) Model {
 			Atomic:     isAtomicPath(path),
 			MultiOwner: countDistinctManagers(owners) > 1,
 			Owners:     owners,
+			elements:   elements[path],
 		})
 	}
 	sort.Slice(m.Paths, func(i, j int) bool { return m.Paths[i].Path < m.Paths[j].Path })
@@ -78,8 +83,8 @@ func countDistinctManagers(owners []Owner) int {
 
 // isAtomicPath reports whether the rendered path contains a positional list index
 // element (e.g. "[0]"), which marks membership in an atomic list. Associative keys
-// ("[name=...]") and set members ("[=...]") contain '=' and are not atomic. A
-// richer schema-driven classification arrives in v0.2.
+// ("[name=...]") and set members ("[=...]") contain '=' and are not atomic. It
+// needs no schema; MarkAtomic adds what the schema declares.
 func isAtomicPath(path string) bool {
 	open := strings.IndexByte(path, '[')
 	for open >= 0 {

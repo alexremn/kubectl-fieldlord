@@ -9,6 +9,8 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"k8s.io/cli-runtime/pkg/resource"
 
@@ -97,6 +99,8 @@ func TestRunExplain_JSONMultiObjectIsArray(t *testing.T) {
 	o := &cmdOptions{
 		g:       &globalOptions{output: "json", skipVersionCheck: true},
 		resolve: fakeResolve(deploy("a", replicasMF("hpa")), deploy("b", replicasMF("kubelet"))),
+
+		typeConverter: deducedConverter,
 	}
 	if err := runExplain(o, streams); err != nil {
 		t.Fatalf("runExplain error = %v", err)
@@ -137,5 +141,28 @@ func TestRunExplain_ResolveError(t *testing.T) {
 	}
 	if err := runExplain(o, streams); err == nil {
 		t.Errorf("expected runExplain to propagate the resolve error")
+	}
+}
+
+func deducedConverter([]schema.GroupVersion) (managedfields.TypeConverter, error) {
+	return managedfields.NewDeducedTypeConverter(), nil
+}
+
+func TestRunExplain_WithoutSchemaWarnsAndStillReports(t *testing.T) {
+	streams, _, out, _ := genericiooptions.NewTestIOStreams()
+	o := &cmdOptions{
+		g:       &globalOptions{output: "json", skipVersionCheck: true},
+		resolve: fakeResolve(deploy("api", replicasMF("hpa"))),
+		typeConverter: func([]schema.GroupVersion) (managedfields.TypeConverter, error) {
+			return nil, fmt.Errorf("openapi forbidden")
+		},
+	}
+	if err := runExplain(o, streams); err != nil {
+		t.Fatalf("a missing schema must not fail explain: %v", err)
+	}
+	for _, want := range []string{`".spec.replicas"`, "no usable OpenAPI schema for Deployment", "openapi forbidden"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, out.String())
+		}
 	}
 }

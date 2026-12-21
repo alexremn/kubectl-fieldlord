@@ -6,6 +6,8 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/cli-runtime/pkg/resource"
 	"sigs.k8s.io/structured-merge-diff/v7/fieldpath"
@@ -30,6 +32,10 @@ type predictFunc func(ctx context.Context, info *resource.Info, data []byte, man
 // signature is converter-free.
 type diffFunc func(desired, live *unstructured.Unstructured, managerOwned *fieldpath.Set) (*typed.Comparison, bool, error)
 
+// typeConverterFunc builds a schema-backed converter for some group-versions;
+// injectable for tests.
+type typeConverterFunc func(gvs []schema.GroupVersion) (managedfields.TypeConverter, error)
+
 // cmdOptions holds per-command state shared by explain, drift, and predict.
 type cmdOptions struct {
 	configFlags *genericclioptions.ConfigFlags
@@ -40,6 +46,8 @@ type cmdOptions struct {
 	predict     predictFunc
 	diff        diffFunc
 	ignore      drift.Ignore // drift only
+
+	typeConverter typeConverterFunc // explain only
 }
 
 // predictFinding is the spec §9 predict envelope finding.
