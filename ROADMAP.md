@@ -68,7 +68,7 @@ Done, not released yet:
 
 - Many objects at once: `-l` and `-A` for `explain` and `drift`; `drift -f` and
   `predict` without a resource check every object in the manifest (`helm template`
-  output).
+  output), and `--allow-missing` accepts objects that do not exist yet.
 
 Planned:
 

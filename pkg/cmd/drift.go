@@ -66,6 +66,7 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 	cmd.Flags().StringArrayVar(&o.ignore.Paths, "ignore-path", nil, "Do not report this field; exact path as printed, e.g. .spec.replicas (repeatable)")
 	cmd.Flags().BoolVar(&includeStatus, "include-status", false, "Include the status subresource in the diff")
 	o.addFilterFlags(cmd.Flags())
+	o.addAllowMissingFlag(cmd.Flags())
 	cmd.MarkFlagsMutuallyExclusive("filename", "selector")
 	cmd.MarkFlagsMutuallyExclusive("filename", "all-namespaces")
 	return cmd
@@ -154,7 +155,7 @@ func toRows(findings []drift.Finding) []render.DriftRow {
 const removalsUnchecked = "removed fields are not reported without --expect-manager (they cannot be told apart from server defaults)"
 
 func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeStatus bool, streams genericiooptions.IOStreams) error {
-	targets, resolveErr := o.manifestTargets("drift -f", data)
+	targets, resolveErr := o.manifestTargets("drift -f", data, streams.ErrOut)
 	// Check every object even when one fails; report all errors at the end.
 	errs := []error{resolveErr}
 	envs := []render.Envelope{}

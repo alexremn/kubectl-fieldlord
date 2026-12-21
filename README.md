@@ -186,7 +186,7 @@ Compare a desired manifest against the live object and attribute every changed
 field to its owner in `managedFields`.
 
 ```
-kubectl fieldlord drift [<resource>] -f <manifest> [--expect-manager <name>] [--include-status] [--ignore-manager <name>]... [--ignore-path <path>]...
+kubectl fieldlord drift [<resource>] -f <manifest> [--expect-manager <name>] [--include-status] [--allow-missing] [--ignore-manager <name>]... [--ignore-path <path>]...
 ```
 
 `-f` accepts a file path or `-` for stdin. The diff is computed entirely offline
@@ -324,8 +324,14 @@ helm template api ./chart -n prod --no-hooks | kubectl fieldlord predict -f - -n
 
 - Objects without a namespace are looked up in `-n`, or the kubeconfig default.
 - An object that is not in the cluster cannot be compared: the others are still
-  shown and the command exits `1`. That includes objects the chart is about to
-  add. `--no-hooks` leaves out Helm hooks, which usually no longer exist.
+  shown and the command exits `1`. `--no-hooks` leaves out Helm hooks, which
+  usually no longer exist.
+- `--allow-missing` is for charts that add objects: each missing one becomes a
+  warning on stderr, and the others set the exit code. If no object in the
+  manifest exists, the command still exits `1`, because that usually means the
+  wrong namespace or cluster. One object that exists is enough, and a
+  cluster-wide one such as a ClusterRole counts, so with this flag read the
+  warnings: a wrong `-n` can pass.
 - `-o json|yaml` is always an array, one envelope per object that was checked.
 - One run exits `1` if any object could not be checked, else `2` if any has a
   conflict, else `0`.
@@ -357,7 +363,7 @@ answer to its own specific question.
 Show which fields a `--force-conflicts` apply would clobber and who currently owns them.
 
 ```
-kubectl fieldlord predict [<resource>] -f <manifest> --as-manager <name>
+kubectl fieldlord predict [<resource>] -f <manifest> --as-manager <name> [--allow-missing]
 ```
 
 Both `-f` (file path or `-` for stdin) and `--as-manager` are required. With a resource, the manifest must hold exactly one object describing it; without one, every object in the manifest is checked (the same rules as `drift -f`, see [Whole manifests](#whole-manifests-helm-template)).

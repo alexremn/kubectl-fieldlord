@@ -23,7 +23,7 @@ type manifestTarget struct {
 
 // manifestTargets returns the objects command has to check: the named resource, or
 // every object in the manifest. Targets can come with an error for the others.
-func (o *cmdOptions) manifestTargets(command string, data []byte) ([]manifestTarget, error) {
+func (o *cmdOptions) manifestTargets(command string, data []byte, errOut io.Writer) ([]manifestTarget, error) {
 	if !o.fromManifest {
 		t, err := o.namedTarget(command, data)
 		if err != nil {
@@ -31,8 +31,17 @@ func (o *cmdOptions) manifestTargets(command string, data []byte) ([]manifestTar
 		}
 		return []manifestTarget{t}, nil
 	}
-	objs, err := o.resolveManifest(o.configFlags, o.namespace, data)
+	objs, missing, err := o.resolveManifest(o.configFlags, o.namespace, data)
 	errs := []error{err}
+	if o.allowMissing && len(objs) > 0 {
+		for _, m := range missing {
+			fmt.Fprintf(errOut, "warning: %v; not checked\n", m)
+		}
+	} else {
+		// Without the flag, or with no object found at all: that is more likely a
+		// wrong namespace or cluster than a manifest of only new objects.
+		errs = append(errs, missing...)
+	}
 	targets := make([]manifestTarget, 0, len(objs))
 	for _, obj := range objs {
 		live, ok := obj.Live.Object.(*unstructured.Unstructured)

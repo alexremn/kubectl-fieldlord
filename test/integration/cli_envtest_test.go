@@ -368,13 +368,13 @@ items:
 		apply(cms, "helm", cm(`{"key":"helm","other":"helm"}`))
 
 		file := filepath.Join(dir, "chart.yaml")
-		check := func(content string, wantCode int, wantKinds []string, conflictOn string) {
+		check := func(content string, wantCode int, wantKinds []string, conflictOn string, extra ...string) {
 			t.Helper()
 			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			for _, args := range [][]string{{"drift", "-f", file, "--expect-manager", "helm"}, {"predict", "-f", file, "--as-manager", "helm"}} {
-				out, stderr, code := run(append(args, "-o", "json")...)
+				out, stderr, code := run(slices.Concat(args, []string{"-o", "json"}, extra)...)
 				if code != wantCode {
 					t.Fatalf("%s: exit %d, want %d\nstdout: %s\nstderr: %s", args[0], code, wantCode, out, stderr)
 				}
@@ -404,8 +404,18 @@ items:
 
 		// Not in the cluster, or of an unknown kind: exit 1, the rest still shown.
 		check(chart+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cli-gone\n", 1, both, "ConfigMap")
+		check(chart+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cli-gone\n", 2, both, "ConfigMap", "--allow-missing")
+		check(chart+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n  namespace: cli-no-such-ns\n", 2, both, "ConfigMap", "--allow-missing")
+		check("apiVersion: example.com/v1\nkind: Nope\nmetadata:\n  name: x\n"+chart, 1, both, "ConfigMap", "--allow-missing")
 		check("apiVersion: example.com/v1\nkind: Nope\nmetadata:\n  name: x\n"+chart, 1, both, "ConfigMap")
 
+		// The right manifest in the wrong namespace: nothing exists, so still exit 1.
+		if err := os.WriteFile(file, []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cli-chart\n  namespace: kube-system\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, stderr, code := run("drift", "-f", file, "--allow-missing", "-o", "json"); code != 1 || out != "" {
+			t.Errorf("no object exists: exit %d, stdout %q, stderr %q; want 1 and no output", code, out, stderr)
+		}
 		if err := os.WriteFile(file, []byte("---\n# nothing\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}

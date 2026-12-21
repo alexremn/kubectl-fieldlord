@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/cli-runtime/pkg/resource"
 )
@@ -45,9 +46,9 @@ type ManifestObject struct {
 
 // ResolveManifest reads every object in a multi-document manifest (List kinds
 // included) and fetches its live counterpart. Objects without a namespace get
-// the given one. It returns the pairs it found together with an error for each
-// object it could not read or fetch.
-func ResolveManifest(getter resource.RESTClientGetter, namespace string, data []byte) ([]ManifestObject, error) {
+// the given one. Next to the pairs it found, it returns an error for each object
+// that does not exist (missing), and one for the objects it could not read or fetch.
+func ResolveManifest(getter resource.RESTClientGetter, namespace string, data []byte) (found []ManifestObject, missing []error, err error) {
 	infos, err := resource.NewBuilder(getter).
 		Unstructured().
 		NamespaceParam(namespace).DefaultNamespace().
@@ -57,10 +58,9 @@ func ResolveManifest(getter resource.RESTClientGetter, namespace string, data []
 		Do().
 		Infos()
 	if err == nil && len(infos) == 0 {
-		return nil, errors.New("desired manifest is empty")
+		return nil, nil, errors.New("desired manifest is empty")
 	}
 	errs := []error{err}
-	var out []ManifestObject
 	for _, info := range infos {
 		desired, ok := info.Object.(*unstructured.Unstructured)
 		if !ok {
@@ -71,10 +71,20 @@ func ResolveManifest(getter resource.RESTClientGetter, namespace string, data []
 			desired.SetNamespace("") // the apiserver drops it too; kept, it would show as added
 		}
 		if err := info.Get(); err != nil { // replaces info.Object with the live object
-			errs = append(errs, fmt.Errorf("%s/%s: %w", desired.GetKind(), desired.GetName(), err))
+			ref := desired.GetKind() + "/" + desired.GetName()
+			if ns := desired.GetNamespace(); ns != "" {
+				ref += " in " + ns
+			}
+			err = fmt.Errorf("%s: %w", ref, err)
+			// A 404 without an API status (a proxy, say) does not mean the object is missing.
+			if apierrors.IsNotFound(err) && !apierrors.IsUnexpectedServerError(err) {
+				missing = append(missing, err)
+			} else {
+				errs = append(errs, err)
+			}
 			continue
 		}
-		out = append(out, ManifestObject{Desired: desired, Live: info})
+		found = append(found, ManifestObject{Desired: desired, Live: info})
 	}
-	return out, errors.Join(errs...)
+	return found, missing, errors.Join(errs...)
 }

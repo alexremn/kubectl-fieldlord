@@ -30,7 +30,7 @@ type resolveFunc func(getter resource.RESTClientGetter, namespace string, args [
 
 // resolveManifestFunc pairs every object in a manifest with its live counterpart;
 // injectable for tests.
-type resolveManifestFunc func(getter resource.RESTClientGetter, namespace string, data []byte) ([]kube.ManifestObject, error)
+type resolveManifestFunc func(getter resource.RESTClientGetter, namespace string, data []byte) (found []kube.ManifestObject, missing []error, err error)
 
 // predictFunc runs the SSA dry-run probe for one object; injectable for tests.
 type predictFunc func(ctx context.Context, info *resource.Info, data []byte, manager string) ([]predict.ConflictPath, error)
@@ -60,6 +60,7 @@ type cmdOptions struct {
 	// checked (drift -f and predict).
 	fromManifest    bool
 	resolveManifest resolveManifestFunc
+	allowMissing    bool // objects that do not exist yet are a warning, not an error
 
 	typeConverter typeConverterFunc // explain only
 }
@@ -75,6 +76,10 @@ func newCmdOptions(cf *genericclioptions.ConfigFlags, g *globalOptions) *cmdOpti
 func (o *cmdOptions) addFilterFlags(fs *pflag.FlagSet) {
 	fs.StringVarP(&o.filter.LabelSelector, "selector", "l", "", "Label selector, e.g. app=api,tier!=cache")
 	fs.BoolVarP(&o.filter.AllNamespaces, "all-namespaces", "A", false, "Check the given resource types in every namespace")
+}
+
+func (o *cmdOptions) addAllowMissingFlag(fs *pflag.FlagSet) {
+	fs.BoolVar(&o.allowMissing, "allow-missing", false, "With -f and no resource: warn about objects that are not in the cluster instead of failing, as long as at least one is")
 }
 
 // ref names an object in headings and messages, with its namespace when one

@@ -56,6 +56,7 @@ func newPredictCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 		},
 	}
 	cmd.Flags().StringVarP(&manifestPath, "filename", "f", "", "Desired manifest (YAML or JSON; - for stdin)")
+	o.addAllowMissingFlag(cmd.Flags())
 	cmd.Flags().StringVar(&asManager, "as-manager", "", "Field manager whose forced apply to simulate (required)")
 	return cmd
 }
@@ -73,7 +74,7 @@ func runPredict(o *cmdOptions, data []byte, manager string, streams genericioopt
 		return fmt.Errorf("predict requires SSA (Kubernetes >= 1.22); server is %s", server)
 	}
 
-	targets, resolveErr := o.manifestTargets("predict", data)
+	targets, resolveErr := o.manifestTargets("predict", data, streams.ErrOut)
 	// Check every object even when one fails; report all errors at the end.
 	errs := []error{resolveErr}
 	envs := []render.Envelope{}

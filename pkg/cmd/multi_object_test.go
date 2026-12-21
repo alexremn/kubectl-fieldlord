@@ -20,7 +20,7 @@ import (
 // fakeManifest pairs each live object with a desired copy asking for 9 replicas,
 // as kube.ResolveManifest does for the objects it finds, and returns err.
 func fakeManifest(err error, lives ...*unstructured.Unstructured) resolveManifestFunc {
-	return func(resource.RESTClientGetter, string, []byte) ([]kube.ManifestObject, error) {
+	return func(resource.RESTClientGetter, string, []byte) ([]kube.ManifestObject, []error, error) {
 		out := make([]kube.ManifestObject, 0, len(lives))
 		for i, info := range fakeInfos(lives...) {
 			desired := lives[i].DeepCopy()
@@ -28,8 +28,19 @@ func fakeManifest(err error, lives ...*unstructured.Unstructured) resolveManifes
 			_ = unstructured.SetNestedField(desired.Object, int64(9), "spec", "replicas")
 			out = append(out, kube.ManifestObject{Desired: desired, Live: info})
 		}
-		return out, err
+		return out, nil, err
 	}
+}
+
+// withMissing makes o's manifest name one more object, which is not in the cluster.
+func withMissing(o *cmdOptions, allow bool) *cmdOptions {
+	found := o.resolveManifest
+	o.allowMissing = allow
+	o.resolveManifest = func(g resource.RESTClientGetter, ns string, data []byte) ([]kube.ManifestObject, []error, error) {
+		objs, _, err := found(g, ns, data)
+		return objs, []error{errors.New(`Deployment/new in default: deployments.apps "new" not found`)}, err
+	}
+	return o
 }
 
 func wholeManifest(t *testing.T, output string, err error, lives ...*unstructured.Unstructured) *cmdOptions {
@@ -194,6 +205,81 @@ func TestRunPredict_WholeManifestExitsTwoOnAnyConflict(t *testing.T) {
 	if err := runPredict(o, nil, "helm", streams); !isFindingsExit(err) {
 		t.Errorf("want exit 2, got %v", err)
 	}
+}
+
+// runWholeManifest runs drift -f and predict on the options build returns; both
+// report a conflict on objects owned by hpa.
+func runWholeManifest(t *testing.T, build func() *cmdOptions, check func(t *testing.T, err error, out, errOut string)) {
+	t.Helper()
+	for name, run := range map[string]func(*cmdOptions, genericiooptions.IOStreams) error{
+		"drift": func(o *cmdOptions, s genericiooptions.IOStreams) error {
+			return runDriftManifest(o, nil, "helm", false, s)
+		},
+		"predict": func(o *cmdOptions, s genericiooptions.IOStreams) error { return runPredict(o, nil, "helm", s) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			streams, _, out, errOut := genericiooptions.NewTestIOStreams()
+			o := build()
+			o.predict = func(_ context.Context, info *resource.Info, _ []byte, _ string) ([]predict.ConflictPath, error) {
+				if info.Object.(*unstructured.Unstructured).GetManagedFields()[0].Manager == "hpa" {
+					return []predict.ConflictPath{{Field: ".spec.replicas", Manager: "hpa"}}, nil
+				}
+				return nil, nil
+			}
+			err := run(o, streams)
+			check(t, err, out.String(), errOut.String())
+		})
+	}
+}
+
+func TestMissingObjectFailsByDefault(t *testing.T) {
+	runWholeManifest(t, func() *cmdOptions {
+		return withMissing(wholeManifest(t, "json", nil, deployWithReplicas("a", "helm", 3)), false)
+	}, func(t *testing.T, err error, _, _ string) {
+		if err == nil || isFindingsExit(err) || !strings.Contains(err.Error(), "Deployment/new") {
+			t.Errorf("want an exit-1 error naming the missing object, got %v", err)
+		}
+	})
+}
+
+func TestAllowMissing_WarnsAndTheOthersSetTheExitCode(t *testing.T) {
+	for owner, conflict := range map[string]bool{"helm": false, "hpa": true} {
+		t.Run(owner, func(t *testing.T) {
+			runWholeManifest(t, func() *cmdOptions {
+				return withMissing(wholeManifest(t, "json", nil, deployWithReplicas("a", owner, 3)), true)
+			}, func(t *testing.T, err error, out, errOut string) {
+				if isFindingsExit(err) != conflict || (!conflict && err != nil) {
+					t.Errorf("conflict = %v, got error %v", conflict, err)
+				}
+				if !strings.Contains(errOut, "warning: Deployment/new in default") || !strings.Contains(errOut, "not checked") {
+					t.Errorf("the missing object must be reported:\n%s", errOut)
+				}
+				if got := envelopeNames(t, out); strings.Join(got, ",") != "a" {
+					t.Errorf("reported %v, want only the checked object", got)
+				}
+			})
+		})
+	}
+}
+
+// Nothing found at all is more likely a wrong namespace or cluster.
+func TestAllowMissing_FailsWhenNoObjectExists(t *testing.T) {
+	runWholeManifest(t, func() *cmdOptions { return withMissing(wholeManifest(t, "json", nil), true) },
+		func(t *testing.T, err error, out, _ string) {
+			if err == nil || isFindingsExit(err) || !strings.Contains(err.Error(), "Deployment/new") || out != "" {
+				t.Errorf("want an exit-1 error and no output, got %v and %q", err, out)
+			}
+		})
+}
+
+func TestAllowMissing_OtherErrorsStillFail(t *testing.T) {
+	runWholeManifest(t, func() *cmdOptions {
+		return withMissing(wholeManifest(t, "json", errors.New("forbidden"), deployWithReplicas("a", "hpa", 3)), true)
+	}, func(t *testing.T, err error, _, _ string) {
+		if err == nil || isFindingsExit(err) || !strings.Contains(err.Error(), "forbidden") {
+			t.Errorf("want an exit-1 error, got %v", err)
+		}
+	})
 }
 
 func TestAllNamespaces_TablesAndErrorsNameTheNamespace(t *testing.T) {
