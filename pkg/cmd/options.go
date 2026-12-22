@@ -90,7 +90,7 @@ func (o *cmdOptions) addAllowMissingFlag(fs *pflag.FlagSet) {
 // ref names an object in headings and messages, with its namespace when one
 // command can cover several.
 func (o *cmdOptions) ref(u *unstructured.Unstructured) string {
-	s := u.GetKind() + "/" + u.GetName()
+	s := render.Printable(u.GetKind() + "/" + u.GetName()) // RBAC names accept control characters
 	if ns := u.GetNamespace(); ns != "" && (o.filter.AllNamespaces || o.fromManifest) {
 		s += " in " + ns
 	}

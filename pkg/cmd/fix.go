@@ -31,7 +31,7 @@ func (f *fix) print(w io.Writer, manager, namespace string, targets []manifestTa
 	}
 	for _, t := range targets {
 		if ns := t.live.GetNamespace(); namespace != "" && ns != "" && ns != namespace {
-			fmt.Fprintf(w, "\nNo fix command: %s/%s is in namespace %s, and kubectl apply -n %s refuses it. Check one namespace at a time.\n", t.live.GetKind(), t.live.GetName(), ns, namespace)
+			fmt.Fprintf(w, "\nNo fix command: %s is in namespace %s, and kubectl apply -n %s refuses it. Check one namespace at a time.\n", render.Printable(t.live.GetKind()+"/"+t.live.GetName()), ns, namespace)
 			return
 		}
 	}

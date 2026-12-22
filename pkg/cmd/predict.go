@@ -127,7 +127,7 @@ func (o *cmdOptions) predictTarget(t manifestTarget, manager string, lowConf boo
 	warnings := []string{}
 	warn := func(s string) {
 		warnings = append(warnings, s)
-		fmt.Fprintf(errOut, "warning: %s\n", s)
+		fmt.Fprintf(errOut, "warning: %s\n", render.Printable(s))
 	}
 	mf := t.live.GetManagedFields()
 	if !hasApplyManager(mf, manager) {

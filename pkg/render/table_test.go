@@ -95,3 +95,18 @@ func TestDriftTable_NoColorPlain(t *testing.T) {
 		}
 	}
 }
+
+// A user who can write managedFields chooses the subresource text.
+func TestTables_EscapeTheSubresource(t *testing.T) {
+	owner := ownership.Owner{Manager: "m", Subresource: "\x1b[1A\x1b[2K"}
+	var out bytes.Buffer
+	if err := ExplainTable(&out, ownership.Model{Paths: []ownership.OwnedPath{{Path: ".a", Owners: []ownership.Owner{owner}}}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := DriftTable(&out, []DriftRow{{Path: ".a", ActualOwner: &owner}}, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); strings.Contains(s, "\x1b") || strings.Count(s, `\u001b[1A`) != 2 {
+		t.Errorf("want the subresource escaped in both tables, got %q", s)
+	}
+}

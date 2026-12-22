@@ -34,3 +34,13 @@ func TestRun_UnknownCommandExitsOne(t *testing.T) {
 		t.Errorf("unknown command exit = %d, want 1", code)
 	}
 }
+
+func TestRun_EscapesControlCharactersInErrors(t *testing.T) {
+	streams, _, _, errOut := genericiooptions.NewTestIOStreams()
+	if code := run([]string{"explain", "--no\x1b[2K"}, streams); code != 1 {
+		t.Errorf("exit = %d, want 1", code)
+	}
+	if got := errOut.String(); strings.Contains(got, "\x1b") || !strings.Contains(got, `no\u001b[2K`) {
+		t.Errorf("got %q, want the flag escaped", got)
+	}
+}

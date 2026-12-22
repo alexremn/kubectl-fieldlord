@@ -6,6 +6,7 @@ import (
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 
 	"github.com/alexremn/kubectl-fieldlord/pkg/kube"
+	"github.com/alexremn/kubectl-fieldlord/pkg/render"
 )
 
 // probe runs the capability probe and returns (serverVersion, tier) for the
@@ -25,6 +26,7 @@ func probe(o *cmdOptions, streams genericiooptions.IOStreams) (server, tier stri
 		fmt.Fprintln(streams.ErrOut, "warning: could not determine server version; proceeding")
 		return "", "unknown"
 	}
+	t.GitVersion = render.Printable(t.GitVersion)
 	if w := tierWarning(t); w != "" {
 		fmt.Fprintln(streams.ErrOut, "warning:", w)
 	}

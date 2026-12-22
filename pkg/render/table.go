@@ -78,7 +78,7 @@ func ExplainTable(w io.Writer, m ownership.Model, noColor bool) error {
 			if i > 0 {
 				field = "" // collapse repeated path for readability
 			}
-			tb.row(field, colorizeManager(o.Manager, on), string(o.Operation), o.APIVersion, o.Subresource, o.Time, multi)
+			tb.row(field, colorizeManager(o.Manager, on), string(o.Operation), o.APIVersion, Printable(o.Subresource), o.Time, multi)
 		}
 	}
 	return tb.write(w)
@@ -111,7 +111,7 @@ func DriftTable(w io.Writer, findings []DriftRow, noColor, showValues bool) erro
 		if f.ActualOwner != nil {
 			mgr, op = colorizeManager(f.ActualOwner.Manager, on), string(f.ActualOwner.Operation)
 			if f.ActualOwner.Subresource != "" {
-				op += " (" + f.ActualOwner.Subresource + ")"
+				op += " (" + Printable(f.ActualOwner.Subresource) + ")"
 			}
 		}
 		row := []string{Printable(f.Path), colorizeManager(f.ExpectedManager, on), mgr, op, f.Change, fmt.Sprint(f.Attributed)}

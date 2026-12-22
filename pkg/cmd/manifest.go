@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/alexremn/kubectl-fieldlord/pkg/kube"
+	"github.com/alexremn/kubectl-fieldlord/pkg/render"
 )
 
 // manifestTarget is one object to compare with its desired state.
@@ -38,7 +39,7 @@ func (o *cmdOptions) manifestTargets(command string, data []byte, errOut io.Writ
 	if o.allowMissing && len(objs) > 0 {
 		o.skippedMissing = len(missing) > 0
 		for _, m := range missing {
-			fmt.Fprintf(errOut, "warning: %v; not checked\n", m)
+			fmt.Fprintf(errOut, "warning: %s; not checked\n", render.Printable(m.Error()))
 		}
 	} else {
 		// Without the flag, or with no object found at all: that is more likely a
@@ -121,7 +122,7 @@ func singleDocument(data []byte) (doc []byte, obj map[string]any, err error) {
 // checkSameObject rejects a manifest that describes a different object than
 // live. Identity fields the manifest leaves out are not checked.
 func checkSameObject(desired, live *unstructured.Unstructured) error {
-	ref := live.GetKind() + "/" + live.GetName()
+	ref := render.Printable(live.GetKind() + "/" + live.GetName())
 	switch {
 	case desired.GetAPIVersion() != "" && desired.GroupVersionKind().Group != live.GroupVersionKind().Group:
 		return fmt.Errorf("desired manifest is in API group %q, but %s is in %q", desired.GroupVersionKind().Group, ref, live.GroupVersionKind().Group)

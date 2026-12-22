@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 
 	"k8s.io/cli-runtime/pkg/genericiooptions"
@@ -28,10 +27,10 @@ func run(args []string, streams genericiooptions.IOStreams) int {
 	var ee *cmd.ExitError
 	if errors.As(err, &ee) {
 		if ee.Err != nil {
-			fmt.Fprintln(streams.ErrOut, "Error:", ee.Err)
+			cmd.PrintError(streams.ErrOut, ee.Err)
 		}
 		return ee.Code
 	}
-	fmt.Fprintln(streams.ErrOut, "Error:", err)
+	cmd.PrintError(streams.ErrOut, err)
 	return 1
 }
