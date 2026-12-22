@@ -12,4 +12,4 @@ jobs:
       # Reads .krew.yaml, fills version + per-archive sha256 from the published
       # release, and opens a PR to kubernetes-sigs/krew-index (first submission +
       # every subsequent update). No fork or extra token required.
-      - uses: rajatjindal/krew-release-bot@v0.0.51
+      - uses: rajatjindal/krew-release-bot@c970b8a8f6dbc2f2285a26e3ae160903b87002c3 # v0.0.51
