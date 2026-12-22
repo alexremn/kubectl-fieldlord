@@ -28,7 +28,7 @@ same code the apiserver uses, so it is correct by construction and maintained
 upstream.
 
 The library is pinned to the same major version as the vendored apimachinery
-(`v6`), matching `k8s.io/* v0.36.2`.
+(`v7` for `k8s.io/* v0.38`).
 
 ## Consequences
 
@@ -39,6 +39,6 @@ The library is pinned to the same major version as the vendored apimachinery
   version skew, ownership transfer), which is where we focus instead.
 - **Neutral:** we take a direct dependency on `structured-merge-diff`, already a
   transitive dependency of client-go.
-- **Constraint:** the `v6` import path must track the vendored apimachinery
+- **Constraint:** the import path must track the vendored apimachinery
   major version (the wire format is stable across versions; the Go import path is
   not).

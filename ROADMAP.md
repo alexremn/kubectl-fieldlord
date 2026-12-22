@@ -9,7 +9,7 @@
 - `drift -f`: desired-vs-live diff against the cluster's OpenAPI v3 schema, each
   changed field attributed to its owner. Falls back to list granularity, with a
   warning, when there is no schema. Values the apiserver normalizes on admission
-  (e.g. quantity `"1"` → `"1Gi"`) can show as spurious conflicts; see
+  (e.g. quantity `1000m` → `1`) can show as spurious conflicts; see
   [ADR-0003](docs/adr/0003-local-diff-is-schema-dependent.md).
 - `predict`: a Server-Side Apply with `DryRun: All` and `Force: false` that
   reports which fields a `--force-conflicts` apply would overwrite, and who owns
@@ -87,12 +87,29 @@ New:
 - `predict` reports the right owner entry when one manager owns a field both directly
   and through a subresource.
 
-## v0.6.0
+## v0.6.0: fixes with behavior changes
 
-- Offline input (objects from files, no cluster).
+Scripts may need updating for:
+
+- `drift -f` compares a Secret's `stringData` as `data`, so a key that someone else
+  changed is a conflict and exits `2`. It used to exit `0`. `predict` warns, because
+  the apiserver reports no conflict between `stringData` and `data`.
+- `drift -f --expect-manager` exits `1` when the owner of a changed field cannot be
+  known: no readable `managedFields`, or a manager that wrote another API version. It
+  used to exit `0` with a warning.
+- `drift -f` exits `1` when it cannot download the schema. It used to compare without
+  one and could miss a conflict in a list.
+- `drift -f ""` is an error. It used to run plain `drift`.
+
+Fixes:
+
+- `drift <resource> -f` no longer rounds whole numbers above 2^53.
+- A manifest in another API version than the named resource gets a clear error.
+- Control characters in object names, subresources, errors and JSON/YAML output are
+  escaped, and each error starts with `Error:`.
+- `predict --show-fix` prints no command for a manifest without a name.
+- `drift -f` downloads only the schemas it needs.
 
 ## Backlog
 
-- Bounded work for very large objects (many `managedFields` entries or large
-  `FieldsV1` blobs).
-- Surfacing a mismatch between an entry's `apiVersion` and the served version.
+- Offline input (objects from files, no cluster), if someone asks for it.
