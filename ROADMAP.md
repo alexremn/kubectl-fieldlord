@@ -110,6 +110,19 @@ Fixes:
 - `predict --show-fix` prints no command for a manifest without a name.
 - `drift -f` downloads only the schemas it needs.
 
+## v0.7.0: no silent opt-out
+
+Scripts may need updating for:
+
+- An empty `--expect-manager` is an error (exit `1`) for `drift` and `drift -f`. From an
+  unset variable it used to turn the conflict check of `drift -f` off.
+
+Fixes:
+
+- `drift -f` names the manager of a changed field that is owned only through a
+  subresource such as `status`. Such a field still does not count as a conflict.
+- JSON and YAML escape characters that reorder or hide text, as the tables do.
+
 ## Backlog
 
 - Offline input (objects from files, no cluster), if someone asks for it.
