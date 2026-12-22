@@ -45,8 +45,8 @@ previously-applied value has been overwritten by another actor.
 
 ### 3. Apiserver canonicalization
 
-The apiserver normalizes values on admission: resource quantities (`1` → `1Gi`),
-enum casing (`Always` vs `always`), and similar transformations. A local diff
+The apiserver normalizes some values on admission, such as resource quantities
+(`1000m` → `1`, `1024Mi` → `1Gi`). A local diff
 compares the author's literal string against the apiserver's canonical form and
 sees a Modified field even when the author's intent is already satisfied. This
 is structurally undetectable offline — the local tool has no access to the
@@ -58,8 +58,8 @@ admission path.
 
 Use `sigs.k8s.io/structured-merge-diff/v7/typed.Compare` (the same library the
 apiserver uses for its own merge operations) with a `TypeConverter` built from
-the OpenAPI v3 schema fetched from the live cluster at command startup. This
-gives merge-key-aware paths
+the OpenAPI v3 schema of the object's group-version, fetched from the live cluster
+when first needed. This gives merge-key-aware paths
 (`.spec.template.spec.containers[name="app"].image`) rather than positional
 indices, matching the format used in `managedFields`.
 
@@ -67,7 +67,8 @@ When no schema is available for a type (CRDs that do not publish a schema, or
 off-line use), fall back to a deduced converter. The deduced converter treats all
 lists as atomic — no merge keys — so paths are coarser (the containing list, not
 the individual entry), but they are never wrong-keyed. This degradation is
-labeled explicitly in output with `granularity: "list"` and a warning.
+labeled explicitly in output with `granularity: "list"` and a warning. Any other
+failure to read the schema is an error: the coarser diff could miss a conflict.
 
 ### live.Compare(desired) direction
 
@@ -131,7 +132,7 @@ meaningless against `managedFields` and misleading to the user.
 ### Known residual: apiserver canonicalization
 
 A value the author writes that the apiserver normalizes on admission (resource
-quantity `"1"` → `"1Gi"`, enum casing, defaulted sub-fields) will appear as a
+quantity `1000m` → `1`, defaulted sub-fields) will appear as a
 Modified field and may be classified as a conflict even though the author's
 intent is met. This is a structural limitation of offline diffing — the local
 tool cannot reproduce the admission path. `predict` (which performs an actual

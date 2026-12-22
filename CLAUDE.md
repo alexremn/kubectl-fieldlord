@@ -53,13 +53,14 @@ Add `-run TestCLI/explain_json` to the last line for one integration test. Run t
 **Three commands, three different questions.** They may legitimately disagree on the same object:
 - `drift` (native): `managedFields` only. With no `--expect-manager` it infers the primary applier, and errors if there is no Apply manager rather than guessing (ADR-0002).
 - `drift -f`: local `live.Compare(desired)` using the cluster's OpenAPI v3 schema. Only the *Removed* set is intersected with the fields the expected manager owns, to hide apiserver defaults; doing the same to *Modified* would hide real conflicts. Without a schema it falls back to list granularity, labelled as such. It never infers a manager (ADR-0003).
+  A Secret's `stringData` is folded into `data` first, and so is its ownership (`drift.FoldStringData`, `drift.Ownership`).
 - `predict`: a server-side apply with `DryRun: All` and `Force: false`, reading the conflicts out of the 409.
 
 Fields owned only through the `status` subresource are never compared with the main applier. `scale` writers are compared, and never count as the expected manager even under the same name (ADR-0004).
 
 **No false all-clear.** When a result is uncertain, return an error or a warning, not an empty finding set. For example, `predict` treats a 409 without field-manager causes as an error, because the apply would fail.
 
-**Exit codes are a public contract**, used as CI gates: `0` clean, `1` error, `2` findings. Commands return `&ExitError{Code: 2}` with a nil `Err` for findings, and `main.run` maps it. `drift -f` returns 2 only for conflicts, and only with `--expect-manager`. With several objects, 1 outranks 2 and the objects that could be checked are still shown (`finish` in `pkg/cmd/options.go`).
+**Exit codes are a public contract**, used as CI gates: `0` clean, `1` error, `2` findings. Commands return `&ExitError{Code: 2}` with a nil `Err` for findings, and `main.run` maps it. `drift -f` returns 2 only for conflicts, and only with `--expect-manager`; with it, a changed field whose owner cannot be known (`ownershipGap`) is an error, 1. With several objects, 1 outranks 2 and the objects that could be checked are still shown (`finish` in `pkg/cmd/options.go`).
 
 **The JSON/YAML envelope is also public** (`schemaVersion: v1`, `pkg/render/envelope.go`). `warnings` must be `[]`, never null. New per-finding fields should be `omitempty`.
 

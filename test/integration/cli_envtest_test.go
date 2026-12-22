@@ -5,7 +5,6 @@ package integration
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -85,7 +84,7 @@ func TestCLI(t *testing.T) {
 		root.SetArgs(append(args, "--kubeconfig", kubeconfig, "--cache-dir", filepath.Join(dir, "cache"), "-n", "default"))
 		err := root.Execute()
 		if err != nil {
-			fmt.Fprintln(errOut, "Error:", err)
+			cmd.PrintError(errOut, err)
 		}
 		return out.String(), errOut.String(), exitCode(err)
 	}
@@ -584,6 +583,106 @@ items:
 				if code != 1 || !strings.Contains(stderr, "expected ") || strings.Contains(out+stderr, "87654321") {
 					t.Errorf("%v with %s: exit %d, want 1 and the field named without its value\n%s%s", args, body, code, out, stderr)
 				}
+			}
+		}
+	})
+
+	patch := func(gvr schema.GroupVersionResource, name string, pt types.PatchType, manager, body string) {
+		t.Helper()
+		opts := metav1.PatchOptions{FieldManager: manager}
+		if pt == types.ApplyPatchType {
+			opts.Force = ptr.To(true)
+		}
+		if _, err := dyn.Resource(gvr).Namespace("default").Patch(t.Context(), name, pt, []byte(body), opts); err != nil {
+			t.Fatalf("patch %s as %s: %v", name, manager, err)
+		}
+	}
+	manifest := func(name, body string) string {
+		t.Helper()
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+
+	// The apiserver stores stringData as data, and reports no conflict for it.
+	t.Run("secret_string_data", func(t *testing.T) {
+		secrets := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+		chart := func(password string) string {
+			return `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"cli-sd"},"stringData":{"password":"` + password + `"}}`
+		}
+		check := func(password string, wantCode int, wantOwner string) {
+			t.Helper()
+			out, stderr, code := run("drift", "-f", manifest("sd.json", chart(password)), "--expect-manager", "helm", "-o", "json")
+			var envs []cliEnvelope
+			decode(t, out, &envs)
+			owner := ""
+			if len(envs) == 1 && len(envs[0].Findings) == 1 && envs[0].Findings[0]["path"] == ".data.password" {
+				owner, _ = envs[0].Findings[0]["actualOwner"].(map[string]any)["manager"].(string)
+			}
+			if code != wantCode || owner != wantOwner || (wantOwner == "" && len(envs[0].Findings) != 0) || stderr != "" && code != 2 {
+				t.Errorf("exit %d, want %d; .data.password owner %q, want %q\n%s%s", code, wantCode, owner, wantOwner, out, stderr)
+			}
+		}
+		patch(secrets, "cli-sd", types.ApplyPatchType, "helm", chart("one"))
+		check("one", 0, "")
+		check("two", 0, "helm")
+		patch(secrets, "cli-sd", types.MergePatchType, "editor", `{"data":{"password":"aGFuZA=="}}`)
+		check("one", 2, "editor")
+		if out, stderr, _ := run("predict", "-f", manifest("sd.json", chart("one")), "--as-manager", "helm", "-o", "json"); !strings.Contains(out, "stringData") {
+			t.Errorf("predict must say what it cannot see\n%s%s", out, stderr)
+		}
+
+		// The other way round: helm writes data, and someone else applies stringData.
+		asData := `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"cli-sd2"},"data":{"password":"b25l"}}`
+		patch(secrets, "cli-sd2", types.ApplyPatchType, "helm", asData)
+		patch(secrets, "cli-sd2", types.ApplyPatchType, "intruder", `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"cli-sd2"},"stringData":{"password":"two"}}`)
+		file := manifest("sd2.json", asData)
+		if out, stderr, code := run("drift", "-f", file, "--expect-manager", "helm"); code != 2 || !strings.Contains(out, "intruder") {
+			t.Errorf("drift -f: exit %d, want 2 and the other manager\n%s%s", code, out, stderr)
+		}
+		if _, stderr, _ := run("predict", "-f", file, "--as-manager", "helm"); !strings.Contains(stderr, "stringData") {
+			t.Errorf("predict must warn, got %q", stderr)
+		}
+	})
+
+	// Ownership written through another version uses that version's field names.
+	t.Run("other_api_version", func(t *testing.T) {
+		const v1 = `{"apiVersion":"autoscaling/v1","kind":"HorizontalPodAutoscaler","metadata":{"name":"cli-hpa"},"spec":{"maxReplicas":5,"targetCPUUtilizationPercentage":50,"scaleTargetRef":{"apiVersion":"apps/v1","kind":"Deployment","name":"cli-api"}}}`
+		hpas := schema.GroupVersionResource{Group: "autoscaling", Version: "v1", Resource: "horizontalpodautoscalers"}
+		patch(hpas, "cli-hpa", types.ApplyPatchType, "helm", v1)
+		file := manifest("hpa.json", v1)
+		if out, stderr, code := run("drift", "-f", file, "--expect-manager", "helm"); code != 0 || stderr != "" {
+			t.Fatalf("unchanged: exit %d, want 0\n%s%s", code, out, stderr)
+		}
+		hpas.Version = "v2"
+		patch(hpas, "cli-hpa", types.ApplyPatchType, "intruder", `{"apiVersion":"autoscaling/v2","kind":"HorizontalPodAutoscaler","metadata":{"name":"cli-hpa"},"spec":{"metrics":[{"type":"Resource","resource":{"name":"cpu","target":{"type":"Utilization","averageUtilization":90}}}]}}`)
+		out, stderr, code := run("drift", "-f", file, "--expect-manager", "helm")
+		if code != 1 || !strings.Contains(out, ".spec.targetCPUUtilizationPercentage") || !strings.Contains(stderr, "autoscaling/v2") {
+			t.Errorf("exit %d, want 1, the field and the other version\n%s%s", code, out, stderr)
+		}
+		for _, args := range [][]string{{"drift", "hpa/cli-hpa", "-f", file}, {"predict", "hpa/cli-hpa", "-f", file, "--as-manager", "helm"}} {
+			if _, stderr, code := run(args...); code != 1 || !strings.Contains(stderr, "leave out the resource") {
+				t.Errorf("%v: exit %d, want 1 and what to do\n%s", args, code, stderr)
+			}
+		}
+	})
+
+	// RBAC names accept control characters.
+	t.Run("object_names_are_escaped", func(t *testing.T) {
+		roles := dyn.Resource(schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"}).Namespace("default")
+		if _, err := roles.Create(t.Context(), &unstructured.Unstructured{Object: map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": map[string]any{"name": "x\x1b[2K\nforged", "labels": map[string]any{"cli": "names"}}}}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		file := manifest("role.yaml", "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: {name: \"x\\e[2K\\nforged\", labels: {cli: other}}\n")
+		for _, args := range [][]string{
+			{"explain", "roles", "-l", "cli=names"}, {"drift", "roles", "-l", "cli=names"}, {"drift", "roles", "-l", "cli=names", "--expect-manager", "helm"},
+			{"drift", "-f", file, "--expect-manager", "helm"}, {"predict", "-f", file, "--as-manager", "helm"},
+		} {
+			out, stderr, _ := run(args...)
+			if got := out + stderr; strings.Contains(got, "\x1b") || strings.Contains(got, "\nforged") || !strings.Contains(got, `\u001b[2K\u000aforged`) {
+				t.Errorf("%v: want the name escaped, got %q", args, got)
 			}
 		}
 	})

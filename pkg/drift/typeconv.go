@@ -17,7 +17,7 @@ import (
 )
 
 // BuildTypeConverter returns a schema-backed converter covering built-ins + any
-// CRD publishing an OpenAPI v3 schema. Build ONCE per invocation and reuse. With
+// CRD publishing an OpenAPI v3 schema. It downloads them, so reuse the result. With
 // gvs, only the schemas of those group-versions are downloaded.
 func BuildTypeConverter(disco discovery.DiscoveryInterface, gvs ...schema.GroupVersion) (managedfields.TypeConverter, error) {
 	client := cached.NewClient(disco.OpenAPIV3())
@@ -53,18 +53,17 @@ func (c onlyGroupVersions) Paths() (map[string]openapiclient.GroupVersion, error
 }
 
 func getTypedValue(obj *unstructured.Unstructured, tc managedfields.TypeConverter) (*typed.TypedValue, bool, error) {
-	tv, err := tc.ObjectToTyped(obj, typed.AllowDuplicates)
-	if err == nil {
-		return tv, true, nil
-	}
-	if isNoCorrespondingType(err) {
-		dv, derr := typed.DeducedParseableType.FromUnstructured(obj.UnstructuredContent(), typed.AllowDuplicates)
-		if derr != nil {
-			return nil, false, derr
+	if tc != nil {
+		tv, err := tc.ObjectToTyped(obj, typed.AllowDuplicates)
+		if err == nil {
+			return tv, true, nil
 		}
-		return dv, false, nil
+		if !isNoCorrespondingType(err) {
+			return nil, false, err
+		}
 	}
-	return nil, false, err
+	dv, err := typed.DeducedParseableType.FromUnstructured(obj.UnstructuredContent(), typed.AllowDuplicates)
+	return dv, false, err
 }
 
 // isNoCorrespondingType detects apimachinery's "no schema for this GVK" error. The
@@ -78,7 +77,7 @@ func isNoCorrespondingType(err error) bool {
 // then suppresses server-defaulting false-positives by intersecting ONLY Removed
 // with managerOwned (Added/Modified are author-authored — intersecting Modified
 // would hide real conflicts). schemaUsed is false if either side fell back to the
-// deduced type. live=lhs, desired=rhs.
+// deduced type; a nil tc means that there is no schema at all. live=lhs, desired=rhs.
 func Diff(desired, live *unstructured.Unstructured, tc managedfields.TypeConverter, managerOwned *fieldpath.Set) (*typed.Comparison, bool, error) {
 	lt, ls, err := getTypedValue(live, tc)
 	if err != nil {
@@ -103,20 +102,24 @@ func Diff(desired, live *unstructured.Unstructured, tc managedfields.TypeConvert
 func ManagerOwnedSet(entries []metav1.ManagedFieldsEntry, manager string) *fieldpath.Set {
 	owned := &fieldpath.Set{}
 	for _, mf := range entries {
-		if mf.Manager != manager || mf.Subresource != "" || mf.FieldsV1 == nil {
+		if mf.Manager != manager || mf.Subresource != "" {
 			continue
 		}
-		raw := mf.FieldsV1.GetRawBytes()
-		if len(raw) == 0 {
-			continue
-		}
-		s := &fieldpath.Set{}
-		if err := s.FromJSON(bytes.NewReader(raw)); err != nil {
-			continue
-		}
-		owned = owned.Union(s)
+		owned = owned.Union(fieldSet(mf))
 	}
 	return owned
+}
+
+// fieldSet decodes the fields of one entry; one it cannot read is empty.
+func fieldSet(mf metav1.ManagedFieldsEntry) *fieldpath.Set {
+	if mf.FieldsV1 == nil {
+		return &fieldpath.Set{}
+	}
+	s := &fieldpath.Set{}
+	if err := s.FromJSON(bytes.NewReader(mf.FieldsV1.GetRawBytes())); err != nil {
+		return &fieldpath.Set{}
+	}
+	return s
 }
 
 // CollectChanged renders each changed leaf via fieldpath.Path.String() — identical

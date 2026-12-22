@@ -133,6 +133,9 @@ func (o *cmdOptions) predictTarget(t manifestTarget, manager string, lowConf boo
 	if !hasApplyManager(mf, manager) {
 		warn(fmt.Sprintf("%q is not an existing Apply manager on %s; the prediction may be meaningless", manager, o.ref(t.live)))
 	}
+	if drift.UsesStringData(t.desired, t.live, manager) {
+		warn(fmt.Sprintf("%s has keys written as stringData; the apiserver reports no conflict between those and the same keys written as data, so an apply can overwrite more than is listed. Check with drift -f", o.ref(t.live)))
+	}
 
 	conflicts, err := o.predict(context.TODO(), t.info, t.doc, manager)
 	if err != nil {

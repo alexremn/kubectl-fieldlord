@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
@@ -106,6 +107,7 @@ func TestDrift_ShowValuesNeedsManifest(t *testing.T) {
 
 func TestWarningsEscapeFieldNames(t *testing.T) {
 	live := object("Thing", "s", map[string]any{"spec": map[string]any{"a\x1b[2K": "x"}})
+	live.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "helm", Operation: metav1.ManagedFieldsOperationApply, APIVersion: "v1", FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:b":{}}}`)}})
 	desired := object("Thing", "s", map[string]any{"spec": map[string]any{"a\x1b[2K": "y"}})
 	o := &cmdOptions{g: &globalOptions{output: "table", noColor: true, skipVersionCheck: true}, resolve: fakeResolve(live)}
 	o.diff = cannedDiff(t, live.Object, desired.Object, true)
@@ -117,7 +119,7 @@ func TestWarningsEscapeFieldNames(t *testing.T) {
 	if err := runDriftManifest(o, data, "helm", false, streams); err != nil {
 		t.Fatal(err)
 	}
-	if got := errOut.String(); !strings.Contains(got, `.spec.a\u001b[2K did not join`) || strings.Contains(got, "\x1b") {
+	if got := errOut.String(); !strings.Contains(got, `.spec.a\u001b[2K has no owner`) || strings.Contains(got, "\x1b") {
 		t.Errorf("stderr %q, want the field name escaped", got)
 	}
 }

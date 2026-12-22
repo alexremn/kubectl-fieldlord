@@ -4,9 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
@@ -31,12 +35,15 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 		Example:       "  kubectl fieldlord drift deploy/api\n  kubectl fieldlord drift deploy/api --expect-manager helm\n  kubectl fieldlord drift deploy/api --ignore-manager kube-controller-manager\n  kubectl fieldlord drift deploy,sts -A -l team=payments --expect-manager helm\n  helm template api ./chart --no-hooks | kubectl fieldlord drift -f - --expect-manager helm",
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			o.args = args
 			if err := validateOutput(o.g.output); err != nil {
 				return err
 			}
-			if desiredPath != "" {
+			if cmd.Flags().Changed("filename") {
+				if desiredPath == "" {
+					return errors.New("-f is empty; pass the path of a manifest, or - for stdin")
+				}
 				if len(args) > 1 {
 					return fmt.Errorf("drift -f takes at most one resource (e.g. deploy/api); without one it checks every object in the manifest")
 				}
@@ -143,6 +150,13 @@ func driftBaseline(expect string) string {
 	return expect
 }
 
+func manifestBaseline(expect string) string {
+	if expect == "" {
+		return "no expected manager"
+	}
+	return "expect " + expect
+}
+
 func toRows(findings []drift.Finding) []render.DriftRow {
 	rows := make([]render.DriftRow, 0, len(findings))
 	for i := range findings {
@@ -169,8 +183,11 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 	for _, t := range targets {
 		findings, warnings, err := o.diffTarget(t, expectManager, includeStatus)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("diffing %s: %w", o.ref(t.live), drift.HideSecretValue(t.live, err)))
-			continue
+			err = drift.HideSecretValue(t.live, err)
+			errs = append(errs, fmt.Errorf("diffing %s: %w", o.ref(t.live), err))
+			if findings == nil {
+				continue
+			}
 		}
 		conflicts = conflicts || conflictCount(findings) > 0
 		for _, w := range warnings {
@@ -184,11 +201,14 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 			}
 			fmt.Fprintf(streams.ErrOut, "warning: %s\n", render.Printable(w))
 		}
+		if err != nil {
+			warnings = append(warnings, err.Error()) // stderr gets it as the error
+		}
 		if o.g.output != "table" {
 			envs = append(envs, driftEnvelope(t.live, findings, warnings, "", ""))
 			continue
 		}
-		fmt.Fprintf(streams.Out, "# %s drift vs manifest (expect %s)\n", o.ref(t.live), driftBaseline(expectManager))
+		fmt.Fprintf(streams.Out, "# %s drift vs manifest (%s)\n", o.ref(t.live), manifestBaseline(expectManager))
 		if err := render.DriftTable(streams.Out, toRows(findings), o.g.noColor, o.showValues); err != nil {
 			return err
 		}
@@ -196,6 +216,8 @@ func runDriftManifest(o *cmdOptions, data []byte, expectManager string, includeS
 	return o.finish(streams.Out, envs, o.fromManifest, errs, conflicts)
 }
 
+// diffTarget compares one object with its manifest. Findings can come with an error,
+// when nothing can tell who owns some of them.
 func (o *cmdOptions) diffTarget(t manifestTarget, expectManager string, includeStatus bool) ([]drift.Finding, []string, error) {
 	live, desired := t.live, t.desired
 	if desired.GetAPIVersion() == "" {
@@ -205,11 +227,11 @@ func (o *cmdOptions) diffTarget(t manifestTarget, expectManager string, includeS
 		desired.SetKind(live.GetKind())
 	}
 
-	mf := live.GetManagedFields()
+	mf, managerOwned := drift.Ownership(live, expectManager)
 	model := ownership.Build(mf)
-	managerOwned := drift.ManagerOwnedSet(mf, expectManager)
 
 	scrubbedDesired, scrubbedLive := drift.Scrub(desired, includeStatus), drift.Scrub(live, includeStatus)
+	drift.FoldStringData(scrubbedDesired)
 	cmp, schemaUsed, err := o.diff(scrubbedDesired, scrubbedLive, managerOwned)
 	if err != nil {
 		return nil, nil, err
@@ -234,13 +256,37 @@ func (o *cmdOptions) diffTarget(t manifestTarget, expectManager string, includeS
 			warnings = append(warnings, fmt.Sprintf("could not read the value of %s", p))
 		}
 	}
+	var unowned []string
 	for i := range findings {
 		f := &findings[i]
-		if !f.Attributed && schemaUsed && f.Change != drift.ChangeAdded {
-			warnings = append(warnings, fmt.Sprintf("changed field %s did not join a managedFields owner (possible path-rendering mismatch)", f.Path))
+		// One owned through a subresource only (status) has a known owner.
+		if !f.Attributed && f.Change != drift.ChangeAdded && ownerForPath(model, f.Path, "", "") == nil {
+			unowned = append(unowned, f.Path)
+		}
+	}
+	if gap := ownershipGap(mf, model, live.GetAPIVersion()); gap != "" && len(unowned) > 0 && expectManager != "" {
+		return findings, warnings, fmt.Errorf("cannot tell who owns %s, so a conflict with %q is possible: %s", strings.Join(unowned, ", "), expectManager, gap)
+	}
+	if schemaUsed {
+		for _, p := range unowned {
+			warnings = append(warnings, fmt.Sprintf("changed field %s has no owner in managedFields, so it is not counted as a conflict", p))
 		}
 	}
 	return findings, warnings, nil
+}
+
+// ownershipGap says why a field without an owner may have one after all, or returns
+// "". Without a gap nobody wrote the field: it is a server default.
+func ownershipGap(entries []metav1.ManagedFieldsEntry, model ownership.Model, apiVersion string) string {
+	for _, e := range entries {
+		if e.Subresource == "" && e.APIVersion != apiVersion {
+			return fmt.Sprintf("%q wrote the object as %s, where fields can have other names than in %s", e.Manager, e.APIVersion, apiVersion)
+		}
+	}
+	if len(model.Warnings) > 0 {
+		return model.Warnings[0]
+	}
+	return ""
 }
 
 func conflictCount(findings []drift.Finding) int {
@@ -254,16 +300,23 @@ func conflictCount(findings []drift.Finding) int {
 }
 
 func realDriftDiff(o *cmdOptions) diffFunc {
-	var tc managedfields.TypeConverter // built once: it downloads every schema
+	converters := map[schema.GroupVersion]managedfields.TypeConverter{} // each one downloads a schema
 	return func(desired, live *unstructured.Unstructured, managerOwned *fieldpath.Set) (*typed.Comparison, bool, error) {
-		if tc == nil {
+		gv := live.GroupVersionKind().GroupVersion()
+		tc, ok := converters[gv]
+		if !ok {
 			disco, err := o.configFlags.ToDiscoveryClient()
 			if err != nil {
 				return nil, false, fmt.Errorf("discovery client: %w", err)
 			}
-			if tc, err = drift.BuildTypeConverter(disco); err != nil {
-				tc = managedfields.NewDeducedTypeConverter()
+			// Not found: a server without OpenAPI v3, so there is no schema. After any
+			// other error the comparison could miss conflicts in lists.
+			if tc, err = drift.BuildTypeConverter(disco, gv); apierrors.IsNotFound(err) {
+				tc = nil
+			} else if err != nil {
+				return nil, false, fmt.Errorf("reading the OpenAPI schema of %s: %w", gv, err)
 			}
+			converters[gv] = tc
 		}
 		return drift.Diff(desired, live, tc, managerOwned)
 	}

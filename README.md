@@ -194,7 +194,7 @@ after the initial GET — no dry-run is issued.
 
 - **With a resource**, the manifest must hold exactly one object (empty and
   comment-only YAML documents are skipped), and that object must be the resource:
-  a different kind, name or namespace is an error.
+  a different kind, API version, name or namespace is an error.
 - **Without a resource**, every object in the manifest is checked, see
   [Whole manifests](#whole-manifests-helm-template).
 
@@ -296,7 +296,7 @@ It is off by default because the output often ends up in CI logs:
 | Code | Meaning |
 |------|---------|
 | `0`  | No conflicts. Self-changes, additions, and degraded findings do not gate exit 2. |
-| `1`  | Decode error, an object that is not in the cluster, a manifest that does not match the named resource, or other runtime error. |
+| `1`  | Decode error, an object that is not in the cluster, a manifest that does not match the named resource, a changed field whose owner cannot be known (below), or other runtime error. |
 | `2`  | At least one **conflict** (a Modified or Removed field owned by a manager other than `--expect-manager`). Only emitted when `--expect-manager` is named. |
 
 **Empty `--expect-manager` is informational.** Without a named baseline, every
@@ -309,17 +309,34 @@ only when `--expect-manager` owns that field. Without `--expect-manager`, or whe
 that manager owns no fields on the object, `drift -f` warns that removals were
 not checked.
 
+**Exit `0` does not mean that the manifest and the cluster are the same.** A field
+that someone deleted from the live object has no owner left, so it shows as `added`,
+like a field that is new in the manifest, and does not gate.
+
+**A changed field whose owner cannot be known** exits `1` when `--expect-manager` is
+given; the finding is still shown. This happens when the object has no readable
+`managedFields`, or when a manager wrote it in another API version, where fields can
+have other names (an `autoscaling/v1` manifest and a change made through
+`autoscaling/v2`). Compare with a manifest in that version, or accept the field with
+`--ignore-path`.
+
+**Secrets with `stringData`** are compared as `data`, the way the apiserver stores
+them. When one manager writes a key as `data` and another as `stringData`, the
+apiserver keeps both as owners and does not record who wrote last. `drift -f` then
+reports the other manager, so a later change of your own to that key is a conflict too.
+
 **`--include-status`** opts the `status` subresource into the diff. By default
 status fields are excluded from both sides before diffing.
 
 **Schema degradation (CRDs without a schema):** when the live cluster has no
-OpenAPI v3 schema for the resource type, the diff falls back to a deduced
+OpenAPI v3 schema for the resource type (any other failure to read the schema is an
+error), the diff falls back to a deduced
 converter that treats lists as atomic. Affected paths are reported at
 containing-list granularity and labeled `granularity: "list"` in JSON output,
 with a warning. The paths are never wrong-keyed — they are coarser than ideal.
 
 **Canonicalization residual:** a value the author writes that the apiserver
-normalizes on admission (e.g. resource quantity `"1"` → `"1Gi"`) will appear as
+normalizes on admission (e.g. resource quantity `1000m` → `1`, `1024Mi` → `1Gi`) will appear as
 a Modified field and may be flagged as a conflict even though the author's intent
 is satisfied. This is a structural limitation of offline diffing. `predict` (which
 issues an actual SSA dry-run) does not have this issue.
@@ -466,6 +483,9 @@ kubectl fieldlord predict deploy/api -f desired.yaml --as-manager argocd-control
 
 - If `--as-manager` owns no Apply-operation fields on the live object, `predict`
   prints a warning (the result may still be useful).
+- The apiserver reports no conflict between a Secret key written as `stringData` and
+  the same key written as `data`, so an apply can overwrite more than `predict` lists.
+  `predict` warns when a Secret has such keys; check it with `drift -f`.
 - Warnings go to stderr and are also listed in the `warnings` array of
   `-o json|yaml` output.
 
@@ -527,6 +547,15 @@ kubectl fieldlord completion bash   >> ~/.bash_completion
 kubectl fieldlord completion zsh    >> ~/.zshrc
 kubectl fieldlord completion fish   > ~/.config/fish/completions/kubectl_fieldlord.fish
 kubectl fieldlord completion powershell
+```
+
+These complete the `kubectl-fieldlord` command. For `kubectl fieldlord <TAB>`, kubectl's
+own completion looks for a helper on your `PATH`; save this as an executable file named
+`kubectl_complete-fieldlord`:
+
+```sh
+#!/bin/sh
+exec kubectl-fieldlord __complete "$@"
 ```
 
 ---

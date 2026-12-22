@@ -24,6 +24,7 @@ func TestPredict_NoFixCommandUnlessTheWholeManifestWasChecked(t *testing.T) {
 		resolveErr error
 		missing    bool   // --allow-missing, and one object is not in the cluster
 		manager    string // default helm
+		nameless   bool   // the manifest leaves out metadata.name
 		want       string // in stderr
 		command    bool
 	}{
@@ -34,10 +35,15 @@ func TestPredict_NoFixCommandUnlessTheWholeManifestWasChecked(t *testing.T) {
 		"another namespace": {namespace: "dev", conflicts: conflict, want: "No fix command: ConfigMap/a is in namespace prod"},
 		"new object":        {namespace: "prod", conflicts: conflict, missing: true, want: "No fix command: some objects"},
 		"control character": {namespace: "prod", conflicts: conflict, manager: "x\x1b[2K\nrm", want: "No fix command: the manager"},
+		"no name":           {namespace: "prod", conflicts: conflict, nameless: true, want: "No fix command: the manifest does not name"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			obj := object("ConfigMap", "a", nil)
 			obj.SetNamespace("prod")
+			desired := obj.DeepCopy()
+			if c.nameless {
+				desired.SetName("")
+			}
 			flags := genericclioptions.NewConfigFlags(false)
 			flags.Namespace = &c.namespace
 			o := &cmdOptions{g: &globalOptions{output: "json", skipVersionCheck: true}, configFlags: flags, fromManifest: true, allowMissing: c.missing, fix: &fix{manifest: "x.yaml"}}
@@ -46,7 +52,7 @@ func TestPredict_NoFixCommandUnlessTheWholeManifestWasChecked(t *testing.T) {
 				if c.missing {
 					missing = []error{errors.New("ConfigMap/new: not found")}
 				}
-				return []kube.ManifestObject{{Desired: obj, Live: &resource.Info{Object: obj, Name: "a"}}}, missing, c.resolveErr
+				return []kube.ManifestObject{{Desired: desired, Live: &resource.Info{Object: obj, Name: "a"}}}, missing, c.resolveErr
 			}
 			o.predict = func(context.Context, *resource.Info, []byte, string) ([]predict.ConflictPath, error) {
 				return c.conflicts, nil

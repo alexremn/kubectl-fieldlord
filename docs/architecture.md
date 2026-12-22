@@ -32,7 +32,8 @@ pkg/drift/                  # drift detection: native mode + manifest mode
   #                         #     conflict/self-change/addition/degraded classification,
   #                         #     server-defaulting suppression (scrub + Removed intersection)
   values.go                 #   AddValues: desired and live value per finding (--show-values)
-  secret.go                 #   what counts as a Secret; keeps its values out of errors
+  secret.go                 #   what counts as a Secret; keeps its values out of errors;
+  #                         #     compares stringData as data
 pkg/predict/                # Probe: non-forced SSA dry-run -> conflict set from the 409
 pkg/render/                 # table / json / yaml renderers + color gating
 test/integration/           # envtest end-to-end (build tag: integration)
@@ -102,9 +103,13 @@ findings (`2`).
    another manager when `--expect-manager` named), **self-change** (owned by
    expected manager, including co-ownership), **addition** (in desired, not
    live), **degraded** (no schema → containing-list granularity).
+6. A Modified or Removed path without an owner is normally a server default. When
+   ownership has a gap (`ownershipGap` in `pkg/cmd/drift.go`: no readable
+   `managedFields`, or an entry in another API version) and `--expect-manager` is
+   given, it is an error, because the owner may exist and not be visible.
 
 `pkg/drift/typeconv.go` builds a `typed.TypeConverter` from the OpenAPI v3
-schema fetched at startup. When no schema is available for the type (CRDs
+schema of the object's group-version, fetched when first needed. When no schema is available for the type (CRDs
 without a published schema), it falls back to a deduced converter; affected
 paths are flagged `granularity: "list"` in output.
 

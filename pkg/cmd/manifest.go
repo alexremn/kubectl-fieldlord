@@ -10,7 +10,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/cli-runtime/pkg/resource"
-	"sigs.k8s.io/yaml"
 
 	"github.com/alexremn/kubectl-fieldlord/pkg/kube"
 	"github.com/alexremn/kubectl-fieldlord/pkg/render"
@@ -102,7 +101,7 @@ func singleDocument(data []byte) (doc []byte, obj map[string]any, err error) {
 			return nil, nil, fmt.Errorf("reading desired manifest: %w", kube.DecodeError(rerr))
 		}
 		var m map[string]any
-		if uerr := yaml.Unmarshal(d, &m); uerr != nil {
+		if uerr := utilyaml.Unmarshal(d, &m); uerr != nil {
 			return nil, nil, fmt.Errorf("decoding desired manifest: %w", kube.DecodeError(uerr))
 		}
 		if m == nil {
@@ -128,6 +127,8 @@ func checkSameObject(desired, live *unstructured.Unstructured) error {
 		return fmt.Errorf("desired manifest is in API group %q, but %s is in %q", desired.GroupVersionKind().Group, ref, live.GroupVersionKind().Group)
 	case desired.GetKind() != "" && desired.GetKind() != live.GetKind():
 		return fmt.Errorf("desired manifest is a %s, but %s is a %s", desired.GetKind(), ref, live.GetKind())
+	case desired.GetAPIVersion() != "" && desired.GetAPIVersion() != live.GetAPIVersion():
+		return fmt.Errorf("desired manifest is in %s, but %s was read as %s; leave out the resource to read it in the manifest's version", desired.GetAPIVersion(), ref, live.GetAPIVersion())
 	case desired.GetName() != "" && desired.GetName() != live.GetName():
 		return fmt.Errorf("desired manifest names %q, not %s", desired.GetName(), ref)
 	case live.GetNamespace() != "" && desired.GetNamespace() != "" && desired.GetNamespace() != live.GetNamespace():
