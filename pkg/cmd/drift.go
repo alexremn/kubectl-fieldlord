@@ -40,6 +40,9 @@ func newDriftCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 			if err := validateOutput(o.g.output); err != nil {
 				return err
 			}
+			if expectManager == "" && cmd.Flags().Changed("expect-manager") {
+				return errors.New("--expect-manager is empty; name a manager, or leave the flag out")
+			}
 			if cmd.Flags().Changed("filename") {
 				if desiredPath == "" {
 					return errors.New("-f is empty; pass the path of a manifest, or - for stdin")
@@ -256,13 +259,20 @@ func (o *cmdOptions) diffTarget(t manifestTarget, expectManager string, includeS
 			warnings = append(warnings, fmt.Sprintf("could not read the value of %s", p))
 		}
 	}
-	var unowned []string
+	var unowned, notCompared []string
 	for i := range findings {
 		f := &findings[i]
-		// One owned through a subresource only (status) has a known owner.
-		if !f.Attributed && f.Change != drift.ChangeAdded && ownerForPath(model, f.Path, "", "") == nil {
+		if f.Attributed || f.Change == drift.ChangeAdded {
+			continue
+		}
+		if owner := ownerForPath(model, f.Path, "", ""); owner != nil {
+			notCompared = append(notCompared, fmt.Sprintf("%s (%q through %s)", f.Path, owner.Manager, owner.Subresource))
+		} else {
 			unowned = append(unowned, f.Path)
 		}
+	}
+	if len(notCompared) > 0 {
+		warnings = append(warnings, "changed fields owned only through a subresource are not counted as conflicts: "+strings.Join(notCompared, ", "))
 	}
 	if gap := ownershipGap(mf, model, live.GetAPIVersion()); gap != "" && len(unowned) > 0 && expectManager != "" {
 		return findings, warnings, fmt.Errorf("cannot tell who owns %s, so a conflict with %q is possible: %s", strings.Join(unowned, ", "), expectManager, gap)

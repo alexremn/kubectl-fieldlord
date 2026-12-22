@@ -182,3 +182,31 @@ func TestDriftManifest_SchemaDownload(t *testing.T) {
 		})
 	}
 }
+
+// An unset variable in a pipeline must not turn the check off.
+func TestDrift_RefusesAnEmptyExpectManager(t *testing.T) {
+	for _, args := range [][]string{{"deploy/api"}, {"deploy/api", "-f", "-"}, {"-f", "-"}} {
+		streams, _, _, _ := genericiooptions.NewTestIOStreams()
+		root := NewRootCmd(streams)
+		root.SetArgs(append(append([]string{"drift"}, args...), "--expect-manager", "", "--server", "http://127.0.0.1:1"))
+		if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "--expect-manager is empty") {
+			t.Errorf("%v: got %v, want an error about the empty flag", args, err)
+		}
+	}
+}
+
+func TestDriftManifest_NamesAnOwnerThroughStatusOnly(t *testing.T) {
+	live := deploy("api", []metav1.ManagedFieldsEntry{
+		{Manager: "ctl", APIVersion: "apps/v1", Subresource: "status", FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:replicas":{}}}`)},
+	})
+	live.SetAPIVersion("apps/v1")
+	o := &cmdOptions{g: &globalOptions{output: "table", skipVersionCheck: true}, resolve: fakeResolve(live)}
+	o.diff = cannedDiff(t, replicasLive(3), replicasNine, true)
+	streams, _, _, errOut := genericiooptions.NewTestIOStreams()
+	if err := runDriftManifest(o, []byte("spec:\n  replicas: 9\n"), "helm", false, streams); err != nil {
+		t.Fatalf("status owners are not compared, got %v", err)
+	}
+	if want := `.spec.replicas ("ctl" through status)`; !strings.Contains(errOut.String(), want) {
+		t.Errorf("want a warning with %s, got %s", want, errOut)
+	}
+}

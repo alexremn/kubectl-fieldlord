@@ -141,7 +141,7 @@ Flag fields owned by a manager other than the expected one.
 kubectl fieldlord drift <resource>... [-l <selector>] [-A] [--expect-manager <name>] [--ignore-manager <name>]... [--ignore-path <path>]...
 ```
 
-Without `--expect-manager`, `drift` infers the primary applier: the `Apply`-operation manager that owns the most leaf fields (tie-break: most leaves → most-recent time → alphabetical name). Fields written through the `status` subresource are not compared with the main applier. An object with no `managedFields` is an error (exit `1`), not a clean result.
+Without `--expect-manager`, `drift` infers the primary applier: the `Apply`-operation manager that owns the most leaf fields (tie-break: most leaves → most-recent time → alphabetical name). An empty value, for example from an unset variable, is an error. Fields written through the `status` subresource are not compared with the main applier. An object with no `managedFields` is an error (exit `1`), not a clean result.
 
 **Example — inferred primary:**
 
@@ -296,12 +296,13 @@ It is off by default because the output often ends up in CI logs:
 | Code | Meaning |
 |------|---------|
 | `0`  | No conflicts. Self-changes, additions, and degraded findings do not gate exit 2. |
-| `1`  | Decode error, an object that is not in the cluster, a manifest that does not match the named resource, a changed field whose owner cannot be known (below), or other runtime error. |
+| `1`  | An empty `--expect-manager`, a decode error, an object that is not in the cluster, a manifest that does not match the named resource, a changed field whose owner cannot be known (below), or other runtime error. |
 | `2`  | At least one **conflict** (a Modified or Removed field owned by a manager other than `--expect-manager`). Only emitted when `--expect-manager` is named. |
 
-**Empty `--expect-manager` is informational.** Without a named baseline, every
-finding is classified as self-change, addition, or degraded — exit `2` is never
-produced. Manifest mode does not infer a primary applier.
+**Without `--expect-manager`, `drift -f` is informational.** With no named baseline,
+every finding is classified as self-change, addition, or degraded — exit `2` is never
+produced. Manifest mode does not infer a primary applier. An empty value, for example
+from an unset variable, is an error (exit `1`), so it cannot turn a check off.
 
 **Removed fields need `--expect-manager`.** A field missing from the manifest
 cannot be told apart from one the apiserver defaulted, so a removal is reported
@@ -312,6 +313,9 @@ not checked.
 **Exit `0` does not mean that the manifest and the cluster are the same.** A field
 that someone deleted from the live object has no owner left, so it shows as `added`,
 like a field that is new in the manifest, and does not gate.
+
+**A changed field that is owned only through a subresource such as `status`** is not
+counted as a conflict. `drift -f` warns with the field and its manager.
 
 **A changed field whose owner cannot be known** exits `1` when `--expect-manager` is
 given; the finding is still shown. This happens when the object has no readable

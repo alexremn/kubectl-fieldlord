@@ -106,10 +106,11 @@ Classification:
 | any | no schema → coarse list path | **degraded** (informational) |
 
 Exit code `2` (the CI gate) is emitted only when `--expect-manager` is named AND
-at least one **conflict** is found. With an empty `--expect-manager`, the mode
+at least one **conflict** is found. Without `--expect-manager`, the mode
 is informational: every finding is self-change, addition, or degraded — exit `2`
 is never produced. Manifest mode does not infer a primary applier; omitting
-`--expect-manager` is always valid and always informational.
+`--expect-manager` is always valid and always informational. An empty value is an
+error: from an unset variable it would turn a CI gate off.
 
 ### Synthetic positional indices are never emitted
 
