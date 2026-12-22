@@ -1,10 +1,6 @@
 name: codeql
-# Pull requests, pushes to main (releases are pushed there directly), plus a weekly
-# scan of main so new queries reach merged code.
+# Pull requests, plus a weekly scan of main so new queries reach merged code.
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
   pull_request:
     branches: [main]
     paths-ignore: ["**.md", "docs/**"]
