@@ -4,13 +4,21 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"unicode"
 
 	"sigs.k8s.io/yaml"
 )
 
-// encoding/json escapes only control characters below 0x20.
-func TestJSONAndYAML_HaveNoRawControlCharacters(t *testing.T) {
-	const name = "a\x1b\x7f\u0085\u009b2Kb\u00e9"
+// encoding/json escapes only control characters below 0x20. Format characters can
+// reorder or hide text; U+E0001 needs two \u escapes in JSON and one \U in YAML.
+func TestJSONAndYAML_HaveNoRawControlOrFormatCharacters(t *testing.T) {
+	for _, name := range []string{"a\x1b\x7f\u0085\u009b2Kb\u00e9", "a\u202eb\u2028\U000e0001\\u202e\u00e9\U0001f600", "a\ufffe\uffff"} {
+		testNoRawControlOrFormatCharacters(t, name)
+	}
+}
+
+func testNoRawControlOrFormatCharacters(t *testing.T, name string) {
+	t.Helper()
 	for format, write := range map[string]func(*bytes.Buffer) error{
 		"json": func(b *bytes.Buffer) error { return JSON(b, ResourceRef{Name: name}) },
 		"yaml": func(b *bytes.Buffer) error { return YAML(b, ResourceRef{Name: name}) },
@@ -20,7 +28,7 @@ func TestJSONAndYAML_HaveNoRawControlCharacters(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, r := range out.String() {
-			if r < 0x20 && r != '\n' || r >= 0x7f && r <= 0x9f {
+			if r != '\n' && (unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)) {
 				t.Errorf("%s: raw %U in %q", format, r, out.String())
 			}
 		}
