@@ -1,7 +1,6 @@
 # kubectl-fieldlord
 
 [![release](https://img.shields.io/github/v/release/alexremn/kubectl-fieldlord?sort=semver&color=blue)](https://github.com/alexremn/kubectl-fieldlord/releases)
-[![CI](https://github.com/alexremn/kubectl-fieldlord/actions/workflows/ci.yml/badge.svg)](https://github.com/alexremn/kubectl-fieldlord/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/alexremn/kubectl-fieldlord.svg)](https://pkg.go.dev/github.com/alexremn/kubectl-fieldlord)
 [![License](https://img.shields.io/github/license/alexremn/kubectl-fieldlord)](LICENSE)
 
